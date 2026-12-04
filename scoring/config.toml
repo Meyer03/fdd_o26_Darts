@@ -1,0 +1,13 @@
+# Umbrales y ajustes de scoring/. Versionado y de solo lectura en ejecución.
+# Lo propio de cada salón (índice de cámara, calibración) va en settings.local.toml.
+
+[camera]
+requested_width = 1920
+requested_height = 1080
+reconnect_interval_s = 2.0
+
+[log]
+perf_summary_interval_s = 10.0
+
+[ui]
+display_width_px = 1280

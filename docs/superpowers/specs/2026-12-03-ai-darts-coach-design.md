@@ -1,6 +1,6 @@
 # AI Darts Coach — Diseño del MVP (parte "coach")
 
-Fecha: 2026-12-03 · Estado: revisión 3 (motor híbrido), pendiente de aprobación · Autor del proyecto: Meyer · Investigación: `docs/research.md`
+Fecha: 2026-12-03 · Estado: revisión 3 (motor híbrido), **aprobada por Meyer el 2026-12-03** (con los ajustes posteriores: 501/T20 y formato de eventos de `scoring/`) · Autor del proyecto: Meyer · Investigación: `docs/research.md`
 Reglas que aplican siempre: `docs/2026-12-03-principios-arquitectura.md`, `coach/AGENTS.md` y `docs/2026-12-03-ritual-git.md`. Contrato con `scoring/`: `docs/2026-12-03-formato-eventos-dardos.md` (escrito por `scoring/`, adoptado por `coach/`).
 
 > **Cambio respecto a la revisión 1:** la versión anterior era un sistema de medición (compara cada lanzamiento con la mediana del jugador). Esta revisión lo convierte en un **entrenador interactivo**: muestra visualmente cómo ajustar el movimiento, sugiere qué probar en el siguiente lanzamiento y relaciona la técnica con dónde cae el dardo.
@@ -139,7 +139,7 @@ coach/
   models/pose_landmarker_full.task, pose_landmarker_lite.task
   src/coach/
     types.py config.py logs.py capture.py pose.py kinematics.py buffer.py
-    detector.py phases.py metrics.py pose_keys.py rules.py reference.py feedback.py
+    detector.py phases.py metrics.py rules.py reference.py feedback.py
     impacts.py display.py recording.py evaluate.py app.py replay.py __main__.py
   scripts/ camera_probe.py bench_pose.py display_probe.py fake_darts.py acceptance.py
   tests/ (+ fixtures/tuning/, fixtures/holdout/)
@@ -249,7 +249,7 @@ Función pura y determinista. Recibe las métricas del lanzamiento, las reglas, 
 - `escala = max(1,4826·MAD_ref, piso_de_ruido)`.
 - **Si la escala es 0** (MAD y piso valen 0), esa métrica queda como "sin datos suficientes" y no participa. **Nunca se clasifica como consistente por falta de escala.**
 - `z = (valor − mediana_ref) / escala`.
-- Una métrica es desviación si `|z| > 2` **y** `|valor − mediana_ref| > noise_floor_multiplier × piso` (C3).
+- Una métrica es desviación si `|z| > z_threshold` (2 en `config.toml`) **y** `|valor − mediana_ref| > noise_floor_multiplier × piso` (C3).
 - P **cumple** si ninguna métrica es desviación. Si hay varias, cuenta la de mayor `|z|`.
 
 **Conflicto:** la regla activada también se activa en **más de la mitad de los tiros de referencia personal**. Es decir, tus mejores tiros también rompen esa regla de entrenadores. Se calcula con las métricas guardadas de esos tiros.
@@ -308,7 +308,7 @@ La métrica con mayor |z| produce una **observación** y una **sugerencia** fija
 
 `{ref}` es la etiqueta de la §9.2 ("tus mejores tiros", "tus tiros marcados como buenos" o "tu tiro típico").
 
-`elbow_drop` no tiene frases personales propias: se usa solo en R1.
+`elbow_drop` no tiene frases personales propias y no participa en la evaluación personal P: se usa solo en R1.
 
 **Honestidad de las sugerencias:**
 - Las de la referencia personal son propuestas para acercarte a **tus propios** tiros de referencia.
@@ -355,7 +355,7 @@ Panel fijo a un lado de la diana (nunca encima), fondo negro (el negro no proyec
 
 **Calibración manual (`C`):** flechas mueven el panel, `+`/`−` lo escalan; se guarda en `calibration.local.toml`. La inclinación se corrige con el keystone/4 esquinas del proyector.
 
-**Teclado:** `1`/`2`/`3` jugador · `T` objetivo · `B` base (dos veces = piso de ruido) · `G` marcar el último tiro como bueno · `C` calibrar · `Espacio` disparo manual · `P` pausa · `R` grabación · `L` marca de lanzamiento (grabación) · `Q` salir.
+**Teclado:** `1`/`2`/`3` jugador · `T` objetivo · `B` base · `G` marcar el último tiro como bueno · `C` calibrar · `Espacio` disparo manual · `P` pausa · `R` grabación · `L` marca de lanzamiento (grabación) · `Q` salir.
 
 ## 12. Estrategia de logging
 
@@ -376,7 +376,7 @@ Cumple los principios comunes (§1) y `coach/AGENTS.md` (C1–C2). En `coach/log
     - `rules_evaluated`: por cada regla, valor, umbral, activada sí o no;
     - `rule_id` mostrada (o `null`), `conflict` y `conflict_rules`;
     - `evidence_summary` y los ids de fuentes de la regla;
-    - `piso_de_ruido` usado;
+    - `noise_floor` usado;
   - resultado: z, observación, sugerencia y etiqueta mostradas, `release_to_display_ms`;
   - el impacto llega después y va en su propia línea `throw_impact` con el mismo `throw_id` (o `null` si no llegó).
 - `recording.jsonl`: solo en modo grabación (`R`), landmarks de todos los frames en bloques de ~1 s y marcas `L`.
@@ -440,6 +440,7 @@ El contrato único es `docs/2026-12-03-formato-eventos-dardos.md`. Lo escribió 
 |---|---|
 | Detección de lanzamientos frágil | Esqueleto con disparo manual el día 1; ajuste con grabaciones; medición en reserva |
 | `scoring/` no está listo o falla en la demo | Referencia por marcas `G` o tiro típico; la mini-diana desaparece; el resto funciona |
+| macOS no permite dos iPhones por Continuity Camera a la vez | Probarlo el día 1 (plan, Tarea 3, Step 5). Si no se puede: una de las partes usa otra cámara (webcam USB) o la demo corre `coach/` sin impactos en vivo; se decide con el compañero ese día |
 | Dos cámaras y dos procesos en la M1 de 8 GB | Benchmark el día 3 (criterio 11). Si no alcanza: primero bajar la resolución de `coach/`, luego `lite`. Si aun así no alcanza: la demo corre `coach/` sin impactos en vivo (referencia por marcas `G`) y se decide con el compañero; nada de red sin enmendar el principio 5 |
 | Reglas de entrenadores que molestan o contradicen al jugador | Umbral = ruido de medición, no técnico; nunca se imponen sobre los mejores tiros; conflicto registrado y mostrado como experimento opcional |
 | El piso de ruido no se midió | Las reglas no se evalúan y el panel queda en referencia personal o `collecting`; se registra en diagnostics |
@@ -493,7 +494,7 @@ El contrato único es `docs/2026-12-03-formato-eventos-dardos.md`. Lo escribió 
   - se adopta el formato de eventos de `scoring/` como contrato único.
 - Solo cuentan las posiciones `detected`/`clicked` para la referencia; el aviso `player_mismatch` es solo diagnóstico.
 - Ventana de emparejamiento de 0,1 a 2,5 s.
-- Las 5 métricas de la §8 más `elbow_drop`, y las frases de la §10.
+- Las 6 métricas de la §8 (incluida `elbow_drop`) y las frases de la §10.
 - Reglas externas: solo R1 y R2 activas, R3 `disputed`. Umbral de regla = `noise_floor_multiplier × piso`, porque ninguna fuente publica uno.
 - Modo híbrido solo con referencia `impacts` o `marked`. Conflicto = la regla se activa en más de la mitad de los tiros de referencia.
 - En `corrective` gana la referencia personal, salvo que coincida con la regla.
@@ -504,4 +505,4 @@ El contrato único es `docs/2026-12-03-formato-eventos-dardos.md`. Lo escribió 
 
 ## 18. Lo que queda al implementador
 
-Valores exactos de umbrales del detector (con el conjunto de ajuste), parámetros del One Euro, tamaños y colores exactos del panel, nombres internos y la geometría de dibujo de la figura y la mini-diana.
+El plan fija valores iniciales para los umbrales del detector. Al implementador le queda ajustar esos valores con el conjunto de ajuste, parámetros del One Euro, tamaños y colores exactos del panel, nombres internos y la geometría de dibujo de la figura y la mini-diana.

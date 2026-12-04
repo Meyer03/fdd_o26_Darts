@@ -6,6 +6,10 @@ requested_width = 1920
 requested_height = 1080
 reconnect_interval_s = 2.0
 
+[calibration]
+# Ángulo máximo entre la cámara y la cara de la diana antes de avisar (regla S2).
+max_viewing_angle_deg = 40.0
+
 [log]
 perf_summary_interval_s = 10.0
 

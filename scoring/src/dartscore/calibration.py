@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from dartscore.board import CALIBRATION_POINTS_MM
+from dartscore.board import CALIBRATION_POINTS_MM, R_DOUBLE_OUTER_MM
 
 Point = tuple[float, float]
 
@@ -53,6 +53,25 @@ def board_diameter_px(image_pts: list[Point]) -> float:
     """Diámetro del aro de dobles en píxeles: promedio de los dos pares de puntos opuestos."""
     (a, b, c, d) = image_pts
     return (math.dist(a, c) + math.dist(b, d)) / 2
+
+
+VIEW_SAMPLES = 180  # direcciones para medir el óvalo
+
+
+def viewing_geometry(H: np.ndarray) -> tuple[float, float, float]:
+    """Qué tan de lado ve la cámara la diana: (ángulo_deg, diámetro_mayor_px, diámetro_menor_px).
+
+    Proyecta el borde exterior del doble a la imagen y mide sus diámetros en muchas
+    direcciones. De frente es un círculo (0°); inclinada, un óvalo con menor = mayor·cos(ángulo).
+    El diámetro menor es la resolución útil: con él se distinguen los anillos delgados.
+    """
+    diameters = []
+    for a in np.linspace(0, math.pi, VIEW_SAMPLES, endpoint=False):
+        dx, dy = R_DOUBLE_OUTER_MM * math.cos(a), R_DOUBLE_OUTER_MM * math.sin(a)
+        diameters.append(math.dist(board_to_image(H, dx, dy), board_to_image(H, -dx, -dy)))
+    major, minor = max(diameters), min(diameters)
+    angle = math.degrees(math.acos(min(1.0, minor / major)))
+    return angle, major, minor
 
 
 # --- Guardar / leer en settings.local.toml -------------------------------------------------

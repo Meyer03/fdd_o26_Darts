@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Datos locales (privacidad: nunca se suben)
+logs/
+**/logs/
+**/baselines/
+*.local.toml
+*.mp4
+*.mov
+
+# macOS
+.DS_Store
+
+# Herramientas locales
+.claude/settings.local.json

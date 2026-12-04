@@ -1,7 +1,7 @@
 # AI Darts Coach — Diseño del MVP (parte "coach")
 
 Fecha: 2026-12-03 · Estado: revisión 3 (motor híbrido), pendiente de aprobación · Autor del proyecto: Meyer · Investigación: `docs/research.md`
-Reglas que aplican siempre: `docs/2026-12-03-principios-arquitectura.md`, `coach/AGENTS.md` y `docs/2026-12-03-ritual-git.md`. Contrato con `scoring/`: `docs/2026-12-03-contrato-coach-scoring.md`.
+Reglas que aplican siempre: `docs/2026-12-03-principios-arquitectura.md`, `coach/AGENTS.md` y `docs/2026-12-03-ritual-git.md`. Contrato con `scoring/`: `docs/2026-12-03-formato-eventos-dardos.md` (escrito por `scoring/`, adoptado por `coach/`).
 
 > **Cambio respecto a la revisión 1:** la versión anterior era un sistema de medición (compara cada lanzamiento con la mediana del jugador). Esta revisión lo convierte en un **entrenador interactivo**: muestra visualmente cómo ajustar el movimiento, sugiere qué probar en el siguiente lanzamiento y relaciona la técnica con dónde cae el dardo.
 >
@@ -99,8 +99,8 @@ Un solo proceso Python con un hilo de captura, un hilo escritor de logs y el hil
  iPhone (Continuity Camera)                       scoring/ (proceso del compañero)
         │ frames                                         │ escribe
         ▼                                                ▼
- [captura] hilo aparte, buzón de 1 frame           shared/impacts.jsonl  (contrato §14)
-        │ frame + t_capture_ms + t_wall_ms               │ lee (sondeo cada 100 ms)
+ [captura] hilo aparte, buzón de 1 frame           scoring/logs/<sesión>/darts.jsonl  (§14)
+        │ frame + t_capture_ms (monotónico)              │ lee (sondeo cada 100 ms)
         ▼                                                │
  [pose] MediaPipe PoseLandmarker, CPU, VIDEO             │
         ▼                                                │
@@ -141,9 +141,9 @@ coach/
     types.py config.py logs.py capture.py pose.py kinematics.py buffer.py
     detector.py phases.py metrics.py pose_keys.py rules.py reference.py feedback.py
     impacts.py display.py recording.py evaluate.py app.py replay.py __main__.py
-  scripts/ camera_probe.py bench_pose.py display_probe.py fake_impacts.py acceptance.py
+  scripts/ camera_probe.py bench_pose.py display_probe.py fake_darts.py acceptance.py
   tests/ (+ fixtures/tuning/, fixtures/holdout/)
-shared/impacts.jsonl       en tiempo de ejecución (ignorado por Git)
+scoring/logs/current_session.json + <sesión>/darts.jsonl   los escribe scoring/ (ignorados por Git)
 ```
 
 ## 6. Componentes: reutilizar vs. construir
@@ -224,7 +224,7 @@ Por eso las reglas cumplen tres condiciones:
 ### 9.2 Referencia personal: tus mejores lanzamientos
 
 - **Jugadores:** `jugador_1` (Meyer), `jugador_2` (compañero), `invitado` (profesor). Teclas `1`/`2`/`3`.
-- **Objetivo de la sesión:** tecla `T` alterna `bull` → `T20` → `T19`; por defecto `bull`. Se muestra en el panel. **Para la demo el objetivo es fijo en `bull`** (decisión del usuario): 5 rondas de 3 dardos al centro.
+- **Objetivo de la sesión:** tecla `T` alterna `T20` → `bull` → `T19`; por defecto `T20`. Se muestra en el panel. **En la demo se juega 501 (la partida de `scoring/`) y el coach mide contra `T20`** (decisión del usuario), porque en 501 casi todos los dardos van ahí. Los dardos de cierre a dobles cuentan como "lejos"; son pocos y se acepta.
 - **Historial del jugador:** los lanzamientos de su base más los de la sesión, cada uno con sus métricas, pose clave y, si existe, su impacto.
 - **Selección de referencia** (en orden):
   1. **Con impactos:** si hay ≥ 5 lanzamientos del jugador con impacto, la referencia es el 30 % más cercano al objetivo (mínimo 5). Etiqueta en el panel: "tus mejores tiros".
@@ -367,7 +367,7 @@ Cumple los principios comunes (§1) y `coach/AGENTS.md` (C1–C2). En `coach/log
   - cada 5 s: fps, latencia de pose p50/p95, % de frames con baja confianza, estado del lector de impactos;
   - eventos: estados del detector, cámara perdida o recuperada, impactos sin emparejar, `setup_mismatch`, errores con traza.
 - `throws.jsonl`, una línea por lanzamiento:
-  - identidad y captura: `throw_id`, `player_id`, `target`, `trigger`, `config_hash`, `width`, `height`, frames crudos con `t_capture_ms`, `t_wall_release_ms`;
+  - identidad y captura: `throw_id`, `player_id`, `target`, `trigger`, `config_hash`, `width`, `height`, frames crudos con `t_capture_ms`, `t_release_ms` (monotónico);
   - evaluación: fases, calidad, métricas, pose clave;
   - referencia usada completa: tipo, ids, medianas, escalas, pose de referencia, impactos de referencia;
   - **decisión** (por qué se mostró esta retro):
@@ -387,7 +387,7 @@ Cumple los principios comunes (§1) y `coach/AGENTS.md` (C1–C2). En `coach/log
 
 **Replay:** usa `config.snapshot.toml` y `rules.snapshot.toml` de la sesión, y la referencia y el piso de ruido guardados en cada registro. Debe dar métricas idénticas (tolerancia 1e-9), la misma decisión y el mismo texto.
 
-Sin video ni imágenes. Logs, bases y `shared/` en `.gitignore`.
+Sin video ni imágenes. Logs y bases en `.gitignore`.
 
 ## 13. Evaluación y criterios de aceptación
 
@@ -406,8 +406,8 @@ Los umbrales del detector solo se ajustan con el conjunto de ajuste. Los criteri
 | 5 | Latencia suelta → retro técnica ≤ 1,0 s (p95) | `release_to_display_ms` |
 | 6 | Degradación: con el brazo tapado, siempre "No pude evaluar" | 5 lanzamientos con oclusión |
 | 7 | Replay determinista con la configuración original | `replay throws` → idénticos N/N |
-| 8 | Integración: ≥ 90 % de los lanzamientos con impacto emparejado, y 0 emparejamientos con el lanzamiento equivocado | Sesión de 15 tiros con `scoring/` (o `fake_impacts.py`) contados a mano |
-| 9 | Partida completa: 3 jugadores × 5 rondas de 3 dardos al `bull` sin caída ni congelamiento | Ensayo en el salón |
+| 8 | Integración: ≥ 90 % de los lanzamientos con impacto emparejado, y 0 emparejamientos con el lanzamiento equivocado | Sesión de 15 tiros con `scoring/` en detección automática (o `fake_darts.py`) contados a mano |
+| 9 | Partida de 501 completa con `scoring/`: 2–3 jugadores sin caída ni congelamiento de `coach/` | Ensayo en el salón |
 | 10 | Explicabilidad: cada retro de la sesión tiene `mode`, `case`, regla o referencia y evidencia en su registro; 0 retros `rule`/`experiment` sin fuente | `acceptance.py` sobre `throws.jsonl` |
 | 11 | Dos cámaras en la misma laptop: `coach/` mantiene el criterio 2 y la latencia del criterio 5 con `scoring/` corriendo | Benchmark del día 3 (si falla, ver §15) |
 
@@ -415,14 +415,24 @@ Estos indicadores miden si el sistema funciona, no la calidad biomecánica de la
 
 ## 14. Contrato de integración con `scoring/`
 
-Definido en `docs/2026-12-03-contrato-coach-scoring.md`. Resumen:
+El contrato único es `docs/2026-12-03-formato-eventos-dardos.md`. Lo escribió `scoring/` y `coach/` lo adoptó el 2026-12-03; reemplaza a `docs/2026-12-03-contrato-coach-scoring.md`. Lo que hace `coach/` con él:
 
-- **Independencia:** ninguna parte importa código de la otra. Se comunican por un archivo JSONL de solo-añadir, `shared/impacts.jsonl` (ruta configurable). Lo escribe `scoring/` y lo lee `coach/`.
-- **Demo:** los dos procesos corren en la laptop del proyector. Así comparten disco y reloj, y no hace falta red. Cada uno usa su propia cámara: el iPhone para `coach/` y otra cámara frontal a la diana para `scoring/`.
-- **Desarrollo:** cada quien trabaja en su laptop. `coach/scripts/fake_impacts.py` simula impactos con el teclado.
-- **Registro de impacto** (una línea por dardo): `schema_version`, `event: "impact"`, `impact_id`, `t_wall_ms` (epoch ms al detectar el dardo), `x_mm`, `y_mm` (origen en el centro de la diana, +x a la derecha, +y hacia arriba), `segment`, `score`, `confidence`, `trigger`.
-- **Emparejamiento (lo hace `coach/`):** a cada lanzamiento le corresponde el primer impacto no usado con `t_wall_ms` entre 0,1 y 2,5 s después de `t_wall_release_ms`. Los impactos sin lanzamiento se registran como `impact_unmatched`, y los lanzamientos sin impacto quedan con `impact: null`.
-- **Distancia al objetivo:** `coach/` la calcula con `x_mm`, `y_mm` y las coordenadas oficiales del objetivo elegido (`bull` = 0,0; `T20` y `T19` = centro de su segmento triple según las medidas del reglamento).
+- **Independencia:** ninguna parte importa código de la otra; `coach/` solo lee archivos.
+- **Encontrar el archivo:** se lee `scoring/logs/current_session.json` (ruta configurable). Su `darts_path` dice dónde está el `darts.jsonl`. Se vuelve a leer cada 1 s: si cambia `session_id`, se empieza a seguir el archivo nuevo desde el principio. Si el puntero no existe, `coach/` sigue sin impactos.
+- **Leer:** se sigue `darts_path` como `tail -f`, sondeando cada 100 ms. Las líneas sin `\n` final se dejan para la próxima vuelta. Los `event` desconocidos se ignoran, y las líneas que no son JSON válido o tienen otra `schema_version` se descartan y quedan en diagnostics.
+- **Dardos:**
+  - `dart_scored` da un dardo pendiente, con `throw_id`, `player`, `board_x_mm`, `board_y_mm`, `position_source`, `sector`, `points` y `detected_t_mono_ms`.
+  - `dart_undone` quita el dardo con ese `throw_id`. Si ya estaba emparejado, el lanzamiento queda sin impacto: se registra `throw_impact` con `null` y el panel **no se vuelve a dibujar** (C4), pero el historial ya no usa ese dardo.
+- **Emparejamiento:** los dos procesos corren en la misma Mac, así que el reloj monotónico es común. A cada lanzamiento le corresponde el primer dardo no usado con `detected_t_mono_ms` entre `t_release_ms + 100` y `t_release_ms + 2500` (ventana configurable). Los dardos sin lanzamiento quedan como `impact_unmatched` y los lanzamientos sin dardo, con `impact: null`.
+- **Posición exacta o aproximada:**
+  - para elegir los mejores tiros y dibujar la mini-diana solo cuentan `position_source` `detected` o `clicked`;
+  - `segment_center` (tecleado) se registra pero no se usa: un T20 tecleado caería justo en el centro y contaría como tiro perfecto sin serlo;
+  - `none` (fuera de la diana) cuenta como el más lejano para la selección, pero no se dibuja.
+- **Jugador:** si el `player` del dardo no coincide con el jugador elegido en `coach/`, se registra `player_mismatch` en diagnostics. No se cambia el jugador automáticamente.
+- **Distancia al objetivo:** `coach/` la calcula con `board_x_mm`, `board_y_mm` y el centro del objetivo: `T20` = (0, 103) mm, `bull` = (0, 0), `T19` = triple a −108°.
+- **Demo:** los dos procesos corren en la laptop del proyector, cada uno con su cámara, si el benchmark lo confirma (criterio 11).
+- **Desarrollo:** cada quien en su laptop. `coach/scripts/fake_darts.py` escribe un `current_session.json` y un `darts.jsonl` falsos con el mismo formato, controlados por teclado.
+- **Limitación:** mientras `scoring/` anote los dardos con el teclado al final del turno, su `detected_t_mono_ms` llega tarde y casi ningún dardo se empareja. La integración depende de su detección automática. Sin ella, la referencia personal usa las marcas `G`.
 
 ## 15. Riesgos técnicos
 
@@ -461,7 +471,7 @@ Definido en `docs/2026-12-03-contrato-coach-scoring.md`. Resumen:
 - Referencia por tiro típico y por marcas `G`.
 - Motor híbrido con sugerencia y registro de la decisión.
 - Comparación visual con flecha.
-- Lectura de impactos con `fake_impacts.py`, referencia por mejores tiros y mini-diana.
+- Lectura de `darts.jsonl` con `fake_darts.py`, referencia por mejores tiros y mini-diana.
 
 **Día 3 — integración y salón**
 - Mañana:
@@ -477,8 +487,11 @@ Definido en `docs/2026-12-03-contrato-coach-scoring.md`. Resumen:
 ## 17. Decisiones tomadas por el diseñador (para revisar)
 
 - Referencia = 30 % de tiros más cercanos al objetivo (mín. 5); respaldo con marcas `G` y tiro típico.
-- **Decidido por el usuario:** objetivo fijo `bull` en la demo; las dos cámaras en la misma laptop si el benchmark lo confirma; el contrato lo aprueba el compañero.
-- Contrato por archivo JSONL compartido, sin red.
+- **Decidido por el usuario:**
+  - en la demo se juega 501 y el coach mide contra `T20`;
+  - las dos cámaras van en la misma laptop si el benchmark lo confirma;
+  - se adopta el formato de eventos de `scoring/` como contrato único.
+- Solo cuentan las posiciones `detected`/`clicked` para la referencia; el aviso `player_mismatch` es solo diagnóstico.
 - Ventana de emparejamiento de 0,1 a 2,5 s.
 - Las 5 métricas de la §8 más `elbow_drop`, y las frases de la §10.
 - Reglas externas: solo R1 y R2 activas, R3 `disputed`. Umbral de regla = `noise_floor_multiplier × piso`, porque ninguna fuente publica uno.

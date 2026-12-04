@@ -1,0 +1,5 @@
+mediapipe==1.2.3
+numpy==2.5.4
+opencv-contrib-python==5.0.0.93
+pygame-ce==2.5.8
+pytest==9.2.0

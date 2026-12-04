@@ -1,0 +1,101 @@
+"""Calibración por 4 clics: homografía imagen (px) → diana (mm). Idea de DeepDarts §4.2.
+
+Los 4 puntos se clican en el borde exterior del doble, en los cruces 20/5, 13/6, 17/3 y
+8/11, en ese orden (board.CALIBRATION_POINTS_MM).
+"""
+
+from __future__ import annotations
+
+import math
+import tomllib
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+from dartscore.board import CALIBRATION_POINTS_MM
+
+Point = tuple[float, float]
+
+
+def compute_homography(image_pts: list[Point]) -> np.ndarray:
+    if len(image_pts) != 4:
+        raise ValueError(f"Se necesitan 4 puntos de calibración, llegaron {len(image_pts)}")
+    # Transformación lineal directa con h33 = 1: 8 ecuaciones, 8 incógnitas, en float64.
+    # (cv2.getPerspectiveTransform/findHomography redondean a float32: error ~1e-5 mm.)
+    A, b = [], []
+    for (u, v), (x, y) in zip(image_pts, CALIBRATION_POINTS_MM):
+        A.append([u, v, 1, 0, 0, 0, -u * x, -v * x])
+        b.append(x)
+        A.append([0, 0, 0, u, v, 1, -u * y, -v * y])
+        b.append(y)
+    A = np.array(A, dtype=np.float64)
+    if np.linalg.matrix_rank(A) < 8:
+        raise ValueError("Los 4 puntos no forman un cuadrilátero válido (¿clics repetidos o alineados?)")
+    h = np.linalg.solve(A, np.array(b, dtype=np.float64))
+    return np.append(h, 1.0).reshape(3, 3)
+
+
+def _apply(M: np.ndarray, a: float, b: float) -> Point:
+    x, y, w = M @ np.array([a, b, 1.0])
+    return float(x / w), float(y / w)
+
+
+def image_to_board(H: np.ndarray, u: float, v: float) -> Point:
+    return _apply(H, u, v)
+
+
+def board_to_image(H: np.ndarray, x_mm: float, y_mm: float) -> Point:
+    return _apply(np.linalg.inv(H), x_mm, y_mm)
+
+
+def board_diameter_px(image_pts: list[Point]) -> float:
+    """Diámetro del aro de dobles en píxeles: promedio de los dos pares de puntos opuestos."""
+    (a, b, c, d) = image_pts
+    return (math.dist(a, c) + math.dist(b, d)) / 2
+
+
+# --- Guardar / leer en settings.local.toml -------------------------------------------------
+
+def _toml_value(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    raise TypeError(f"Tipo no soportado en TOML: {type(v).__name__}")
+
+
+def _dump_toml(data: dict) -> str:
+    """Escritor mínimo: secciones de un nivel con escalares y listas."""
+    out = []
+    for section, values in data.items():
+        out.append(f"[{section}]")
+        out.extend(f"{k} = {_toml_value(v)}" for k, v in values.items())
+        out.append("")
+    return "\n".join(out)
+
+
+def save_calibration(path: Path, image_pts: list[Point], frame_w: int, frame_h: int) -> None:
+    path = Path(path)
+    data = tomllib.loads(path.read_text()) if path.exists() else {}
+    data["calibration"] = {
+        "points_px": [[float(u), float(v)] for u, v in image_pts],
+        "frame_width_px": int(frame_w),
+        "frame_height_px": int(frame_h),
+        "saved_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+    }
+    path.write_text("# Archivo local del salón (ignorado por Git). Lo escribe la app.\n" + _dump_toml(data))
+
+
+def load_calibration(path: Path) -> list[Point] | None:
+    path = Path(path)
+    if not path.exists():
+        return None
+    pts = tomllib.loads(path.read_text()).get("calibration", {}).get("points_px")
+    if not pts or len(pts) != 4:
+        return None
+    return [(float(u), float(v)) for u, v in pts]

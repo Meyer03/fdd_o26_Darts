@@ -712,6 +712,21 @@ def test_r_records_frames_and_l_marks_last_frame(rig, capsys):
     assert out.count("[coach]") >= 2
 
 
+def test_l_confirms_each_mark_on_terminal(rig, capsys):
+    """Quien lanza no ve el panel cambiar con L: la terminal confirma cada marca (texto y timbre)."""
+    rig.app.start()
+    rig.display.keys.append("r")
+    rig.frame_step(100)
+    capsys.readouterr()
+    for t in (200, 300):
+        rig.display.keys.append("l")
+        rig.frame_step(t)
+    out = capsys.readouterr().out
+    rig.app.shutdown("test")
+    assert "[coach] marca 1 registrada" in out and "[coach] marca 2 registrada" in out
+    assert out.count("\a") == 2
+
+
 def test_recording_header_and_frames_without_pose(rig):
     headers = []
     rig.display.show_state = lambda state, header: headers.append((state, header))

@@ -348,6 +348,9 @@ class App:
             print("[coach] L ignorada: todavía no hay ningún frame", flush=True)
         else:
             self._recorder.mark(self._last_frame_t_ms)
+            # El panel no cambia con L (C4): la confirmación va a la terminal, con timbre (\a)
+            # para quien lanza sin mirar la pantalla.
+            print(f"[coach] marca {self._recorder.marks_recorded} registrada\a", flush=True)
 
     def _stop_recording(self) -> None:
         """Al salir: vuelca el bloque pendiente y escribe `recording_stop` antes de cerrar la sesión."""

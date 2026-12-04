@@ -17,3 +17,6 @@ logs/
 
 # Herramientas locales
 .claude/settings.local.json
+
+# Integración coach ↔ scoring (archivo de impactos en tiempo de ejecución)
+shared/

@@ -17,13 +17,15 @@ import numpy as np
 from coach.buffer import RingBuffer
 from coach.capture import Capture
 from coach.config import config_hash, load_config, resolve_path
-from coach.display import KEY_Q, KEY_SPACE, Display
+from coach.display import KEY_L, KEY_Q, KEY_R, KEY_SPACE, Display
 from coach.logs import Session
 from coach.pose import N_LANDMARKS, PoseEstimator
+from coach.recording import Recorder
 from coach.types import Feedback, FrameSample, ThrowWindow
 
 PLAYER_ID = "jugador_1"
 PLAYER_LABEL = "JUGADOR 1"
+RECORDING_SUFFIX = " · GRABANDO"
 IDLE_SLEEP_S = 0.002  # espera cuando no hay frame nuevo (evita el bucle ocupado)
 HEALTH_CHECK_INTERVAL_MS = 1000
 EXCEPTION_LOG_MIN_INTERVAL_MS = 1000  # como máximo una traza por segundo y tipo en el log
@@ -133,7 +135,9 @@ class App:
         self._arm_joints = list(ARM_JOINTS[cfg["arm"]["side"]])
         self._target = cfg["session"]["target"]
         self._config_hash = config_hash(cfg)
-        self._header = f"{PLAYER_LABEL} · objetivo: {self._target}"
+        self._base_header = f"{PLAYER_LABEL} · objetivo: {self._target}"
+        self._recorder = Recorder(session)
+        self._last_frame_t_ms: int | None = None
 
         self._camera = CameraMonitor()
         self._perf = PerfStats()
@@ -158,7 +162,7 @@ class App:
             self._session.emit(
                 "diagnostics", "display_fallback", reason=self._display.fallback_reason, display=self._display.info()
             )
-        self._display.show_state("camera_lost", self._header)  # esperando el primer frame
+        self._display.show_state("camera_lost", self._header())  # esperando el primer frame
         self._capture.start()
 
     def step(self) -> bool:
@@ -200,6 +204,7 @@ class App:
             return
         self._shut_down = True
         steps = (
+            ("recording", self._stop_recording),
             ("app_stop", lambda: self._session.emit(
                 "diagnostics",
                 "app_stop",
@@ -228,11 +233,25 @@ class App:
     def _poll_camera(self) -> None:
         """Registra y muestra los cambios de estado de la cámara; un fallo aquí no detiene el bucle."""
         try:
-            event = self._camera.update(self._capture.alive())
-            if event is None:
-                return
-            self._session.emit("diagnostics", event, **self._capture.info())
-            self._display.show_state("ready" if self._camera.alive else "camera_lost", self._header)
+            alive = bool(self._capture.alive())
+        except Exception:
+            self._log_exception(self._camera_errors, "camera_exception")
+            alive = False  # si no se puede preguntar, se trata como perdida
+        event = self._camera.update(alive)
+        if event is None:
+            return
+        # Primero se dibuja y después se registra; cada paso protegido para que uno no anule al otro.
+        try:
+            self._display.show_state("ready" if self._camera.alive else "camera_lost", self._header())
+        except Exception:
+            self._log_exception(self._camera_errors, "camera_exception")
+        try:
+            info = self._capture.info()
+        except Exception:
+            self._log_exception(self._camera_errors, "camera_exception")
+            info = {}
+        try:
+            self._session.emit("diagnostics", event, **info)
         except Exception:
             self._log_exception(self._camera_errors, "camera_exception")
 
@@ -265,8 +284,11 @@ class App:
             vis = landmarks[self._arm_joints, VISIBILITY]
             low_confidence = not bool(np.all(vis >= self._min_visibility))
         height, width = frame.shape[:2]
-        self._buffer.push(FrameSample(t_capture_ms, int(width), int(height), landmarks))
+        sample = FrameSample(t_capture_ms, int(width), int(height), landmarks)
+        self._buffer.push(sample)
         self._perf.add_frame(latency_ms, low_confidence)
+        self._last_frame_t_ms = t_capture_ms
+        self._recorder.add(sample)
 
     def _log_exception(self, throttle: ExceptionThrottle, event: str, **fields) -> None:
         """Llamar dentro de un `except`: escribe la traza si el limitador lo permite."""
@@ -288,6 +310,50 @@ class App:
                     self._manual_trigger(self._clock())
                 except Exception:
                     self._session.emit("diagnostics", "trigger_exception", traceback=traceback.format_exc())
+            elif key in (KEY_R, KEY_L):
+                try:
+                    if key == KEY_R:
+                        self._toggle_recording()
+                    else:
+                        self._mark_throw()
+                except Exception:
+                    self._session.emit("diagnostics", "recording_exception", traceback=traceback.format_exc())
+
+    # --- modo grabación ---
+
+    def _header(self) -> str:
+        return self._base_header + (RECORDING_SUFFIX if self._recorder.recording else "")
+
+    def _toggle_recording(self) -> None:
+        on = self._recorder.toggle(player_id=PLAYER_ID)
+        self._display.show_state("ready" if self._camera.alive else "camera_lost", self._header())
+        if on:
+            self._session.emit("diagnostics", "recording_started", player_id=PLAYER_ID)
+            print("[coach] grabación iniciada (R para detener, L marca un lanzamiento)", flush=True)
+        else:
+            self._announce_recording_stopped()
+
+    def _announce_recording_stopped(self) -> None:
+        frames, marks = self._recorder.frames_recorded, self._recorder.marks_recorded
+        self._session.emit("diagnostics", "recording_stopped", frames=frames, marks=marks)
+        print(f"[coach] grabación detenida: {frames} frames, {marks} marcas", flush=True)
+
+    def _mark_throw(self) -> None:
+        if not self._recorder.recording:
+            print("[coach] L ignorada: no se está grabando (R inicia la grabación)", flush=True)
+        elif not self._camera.alive:
+            # El último frame es de antes de la pérdida: la marca caería segundos antes del gesto.
+            print("[coach] L ignorada: la cámara no está activa", flush=True)
+        elif self._last_frame_t_ms is None:
+            print("[coach] L ignorada: todavía no hay ningún frame", flush=True)
+        else:
+            self._recorder.mark(self._last_frame_t_ms)
+
+    def _stop_recording(self) -> None:
+        """Al salir: vuelca el bloque pendiente y escribe `recording_stop` antes de cerrar la sesión."""
+        if self._recorder.recording:
+            self._recorder.toggle()
+            self._announce_recording_stopped()
 
     def _manual_trigger(self, t_press_ms: int) -> None:
         frames = self._buffer.window(t_press_ms, self._manual_window_ms, 0)
@@ -301,7 +367,7 @@ class App:
                 t_press_ms=t_press_ms,
                 camera_alive=alive,
             )
-            self._display.show_state("ready" if alive else "camera_lost", self._header)
+            self._display.show_state("ready" if alive else "camera_lost", self._header())
             return
         # La Tarea 7 cambia peak_index por el pico de velocidad de la muñeca.
         window = ThrowWindow(frames=frames, peak_index=len(frames) - 1, trigger="manual")

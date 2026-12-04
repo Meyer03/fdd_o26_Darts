@@ -675,3 +675,218 @@ def test_camera_monitor_edges():
         "camera_lost",
     ]
     assert mon.alive is False
+
+
+# --- modo grabación (R / L) y cámara ---
+
+
+def recording_lines(rig) -> list[dict]:
+    rig.session.drain()
+    return read_lines(rig.dir / "recording.jsonl")
+
+
+def test_r_records_frames_and_l_marks_last_frame(rig, capsys):
+    rig.app.start()
+    rig.frame_step(100)  # antes de grabar: no se escribe
+    rig.display.keys.append("r")
+    rig.frame_step(200)  # las teclas se leen tras procesar el frame: este tampoco entra
+    for t in (300, 400):
+        rig.frame_step(t)
+    rig.display.keys.append("l")
+    rig.frame_step(500)
+    rig.display.keys.append("r")
+    rig.frame_step(600)  # el frame se procesa antes de leer R: entra el último
+    rig.app.shutdown("test")
+
+    rec = read_lines(rig.dir / "recording.jsonl")
+    assert rec[0]["event"] == "recording_start" and rec[0]["player_id"] == "jugador_1"
+    frames = [f for r in rec if r["event"] == "frames" for f in r["frames"]]
+    assert [f["t_capture_ms"] for f in frames] == [300, 400, 500, 600]
+    marks = [r["t_capture_ms"] for r in rec if r["event"] == "throw_mark"]
+    assert marks == [500]
+    assert rec[-1]["event"] == "recording_stop" and rec[-1]["frames"] == 4 and rec[-1]["marks"] == 1
+    diag = {r["event"]: r for r in events(rig)}
+    assert diag["recording_started"]["player_id"] == "jugador_1"
+    assert diag["recording_stopped"]["frames"] == 4 and diag["recording_stopped"]["marks"] == 1
+    out = capsys.readouterr().out
+    assert out.count("[coach]") >= 2
+
+
+def test_recording_header_and_frames_without_pose(rig):
+    headers = []
+    rig.display.show_state = lambda state, header: headers.append((state, header))
+    rig.pose.none_at = {300}
+    rig.app.start()
+    rig.frame_step(100)
+    rig.display.keys.append("r")
+    rig.frame_step(200)
+    rig.frame_step(300)  # sin pose: se graba igual, como NaN
+    rig.display.keys.append("r")
+    rig.frame_step(400)
+    rig.app.shutdown("test")
+    assert headers[-2][1].endswith(" · GRABANDO") and not headers[-1][1].endswith("GRABANDO")
+    frames = [f for r in read_lines(rig.dir / "recording.jsonl") if r["event"] == "frames" for f in r["frames"]]
+    assert [f["t_capture_ms"] for f in frames] == [300, 400]
+    assert all(v is None for row in frames[0]["landmarks"] for v in row)
+
+
+def test_space_still_works_while_recording(rig):
+    rig.app.start()
+    rig.frame_step(100)
+    rig.display.keys.append("r")
+    rig.frame_step(200)
+    rig.display.keys.append("space")
+    rig.frame_step(300)
+    rig.app.shutdown("test")
+    assert len([r for r in events(rig, "throws") if r["event"] == "throw"]) == 1
+
+
+def test_shutdown_while_recording_flushes_pending_block(rig):
+    rig.app.start()
+    rig.display.keys.append("r")
+    for t in (100, 200, 300):
+        rig.frame_step(t)
+    rig.app.shutdown("test")
+    rec = read_lines(rig.dir / "recording.jsonl")
+    assert [r["event"] for r in rec] == ["recording_start", "frames", "recording_stop"]
+    assert len(rec[1]["frames"]) == 2 and rec[2]["frames"] == 2  # 200 y 300 (el 100 se procesó antes de R)
+    diag = [r["event"] for r in events(rig)]
+    assert diag.index("recording_stopped") < diag.index("app_stop")
+
+
+def test_loop_exception_while_recording_still_flushes(rig):
+    rig.display.keys.append("r")
+    for t in (100, 200):  # el 100 se procesa antes de R; el 200 queda en el bloque pendiente
+        rig.capture.frames.append((np.zeros((720, 1280, 3), dtype=np.uint8), t))
+    rig.display.poll_raises_after = 1
+    with pytest.raises(RuntimeError, match="panel roto"):
+        rig.app.run(max_iterations=10)
+    rec = read_lines(rig.dir / "recording.jsonl")
+    kinds = [r["event"] for r in rec]
+    assert kinds[0] == "recording_start" and kinds[-1] == "recording_stop"
+    block = [r for r in rec if r["event"] == "frames"]
+    assert len(block) == 1 and [f["t_capture_ms"] for f in block[0]["frames"]] == [200]
+    assert kinds.index("frames") < kinds.index("recording_stop")
+
+
+def test_l_when_not_recording_writes_nothing(rig, capsys):
+    rig.app.start()
+    rig.display.keys.append("l")  # sin ningún frame
+    rig.clock.t = 10
+    rig.app.step()
+    rig.frame_step(100)
+    rig.display.keys.append("l")  # hay frame, pero no se graba
+    rig.frame_step(200)
+    rig.app.shutdown("test")
+    assert not (rig.dir / "recording.jsonl").exists()
+    assert capsys.readouterr().out.count("[coach]") >= 2  # una nota por cada L ignorada
+
+
+def test_l_before_any_frame_while_recording_is_ignored(rig):
+    rig.app.start()
+    rig.display.keys.append("r")
+    rig.clock.t = 10
+    rig.app.step()
+    rig.display.keys.append("l")
+    rig.clock.t = 20
+    rig.app.step()
+    rig.app.shutdown("test")
+    assert not [r for r in read_lines(rig.dir / "recording.jsonl") if r["event"] == "throw_mark"]
+
+
+def test_camera_info_failure_still_draws_and_emits_lost(rig):
+    rig.app.start()
+    rig.frame_step(100)  # cámara viva: ready
+    rig.capture.is_alive = False
+
+    def broken_info():
+        raise OSError("info roto")
+
+    rig.capture.info = broken_info
+    rig.clock.t = 200
+    rig.app.step()
+    rig.app.shutdown("test")
+    states = [r[1] for r in rig.record if r[0] == "show_state"]
+    assert states[-1] == "camera_lost"
+    i_draw = max(i for i, r in enumerate(rig.record) if r == ("show_state", "camera_lost"))
+    i_emit = rig.record.index(("emit", "diagnostics", "camera_lost"))
+    assert i_draw < i_emit  # primero se dibuja, después se registra
+    diag = events(rig)
+    assert [r["event"] for r in diag if r["event"] == "camera_lost"] == ["camera_lost"]
+    lost = [r for r in diag if r["event"] == "camera_lost"][0]
+    assert "actual_width" not in lost
+    assert any(r["event"] == "camera_exception" and "info roto" in r["traceback"] for r in diag)
+
+
+def test_alive_raising_counts_as_lost(rig):
+    rig.app.start()
+    rig.frame_step(100)  # ready
+    calls = {"n": 0}
+
+    def broken_alive():
+        calls["n"] += 1
+        raise OSError("alive roto")
+
+    rig.capture.alive = broken_alive
+    for t in (200, 300):
+        rig.clock.t = t
+        assert rig.app.step() is True
+    rig.app.shutdown("test")
+    states = [r[1] for r in rig.record if r[0] == "show_state"]
+    assert states[-1] == "camera_lost"
+    diag = events(rig)
+    assert len([r for r in diag if r["event"] == "camera_lost"]) == 1
+    assert any(r["event"] == "camera_exception" and "alive roto" in r["traceback"] for r in diag)
+
+
+def test_l_ignored_when_camera_not_alive(rig, capsys):
+    rig.app.start()
+    rig.frame_step(100)  # cámara viva
+    rig.display.keys.append("r")
+    rig.frame_step(200)
+    rig.capture.is_alive = False
+    rig.display.keys.append("l")
+    rig.clock.t = 3200
+    rig.app.step()  # cámara perdida: la marca caería sobre el último frame, segundos antes
+    rig.app.shutdown("test")
+    assert not [r for r in read_lines(rig.dir / "recording.jsonl") if r["event"] == "throw_mark"]
+    assert "L ignorada" in capsys.readouterr().out
+
+
+def test_recorder_add_exception_logged_and_loop_continues(rig):
+    def broken_add(sample):
+        raise RuntimeError("add roto")
+
+    rig.app._recorder.add = broken_add
+    rig.app.start()
+    for t in (100, 200, 300):
+        assert rig.frame_step(t) is True
+    rig.display.keys.append("space")
+    assert rig.frame_step(400) is True
+    rig.app.shutdown("test")
+    exc = [r for r in events(rig) if r["event"] == "frame_exception"]
+    assert len(exc) == 1 and "add roto" in exc[0]["traceback"]
+    assert len([r for r in events(rig, "throws") if r["event"] == "throw"]) == 1
+
+
+@pytest.mark.parametrize("key, method", [("r", "toggle"), ("l", "mark")])
+def test_failing_recording_key_emits_recording_exception(rig, key, method):
+    rig.app.start()
+    rig.display.keys.append("r")
+    rig.frame_step(100)
+    if key == "r":
+        rig.app._recorder.toggle = lambda **kw: (_ for _ in ()).throw(RuntimeError("toggle roto"))
+    else:
+        rig.app._recorder.mark = lambda t: (_ for _ in ()).throw(RuntimeError("mark roto"))
+    rig.display.keys.append(key)
+    assert rig.frame_step(200) is True
+    assert rig.frame_step(300) is True  # el bucle sigue
+    rig.display.keys.append("space")
+    assert rig.frame_step(400) is True
+    rig.session.drain()
+    exc = [r for r in events(rig) if r["event"] == "recording_exception"]
+    assert len(exc) == 1 and "roto" in exc[0]["traceback"]
+    assert len([r for r in events(rig, "throws") if r["event"] == "throw"]) == 1
+    if key == "r":
+        del rig.app._recorder.toggle  # permite el cierre normal
+    rig.app.shutdown("test")

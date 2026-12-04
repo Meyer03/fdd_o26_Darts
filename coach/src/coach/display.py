@@ -20,9 +20,13 @@ from coach.types import Feedback, Impact, PoseKey, Reference  # noqa: E402
 # Nombres de tecla que devuelve poll_keys(). Añadir una tecla = una línea en _KEY_MAP.
 KEY_SPACE = "space"
 KEY_Q = "q"
+KEY_R = "r"  # grabación on/off
+KEY_L = "l"  # marca de lanzamiento durante la grabación
 _KEY_MAP = {
     pygame.K_SPACE: KEY_SPACE,
     pygame.K_q: KEY_Q,
+    pygame.K_r: KEY_R,
+    pygame.K_l: KEY_L,
 }
 
 # Texto de cada estado: (línea grande, línea pequeña). Sin la palabra "error".

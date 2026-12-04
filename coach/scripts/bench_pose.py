@@ -1,7 +1,7 @@
 """Benchmark de PoseEstimator: fps, latencia p50/p95 y fracción con pose, por modelo.
 
 Uso: cd coach && PYTHONPATH=src .venv/bin/python scripts/bench_pose.py [--synthetic]
-Durante la corrida: `lsof -i -P -p <pid>` en otra terminal (no debe haber sockets).
+Durante la corrida: `lsof -a -i -P -p <pid>` en otra terminal (no debe haber sockets).
 """
 
 import argparse
@@ -63,7 +63,7 @@ def main() -> int:
                     help="sin cámara: usa un frame sintético fijo")
     args = ap.parse_args()
 
-    print(f"PID: {os.getpid()}  (lsof -i -P -p {os.getpid()})", flush=True)
+    print(f"PID: {os.getpid()}  (lsof -a -i -P -p {os.getpid()})", flush=True)
 
     capture = None
     if args.synthetic:

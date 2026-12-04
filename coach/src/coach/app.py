@@ -1,0 +1,431 @@
+"""Bucle principal de coach/ (spec §5): cámara → pose → búfer → Espacio → retro → log.
+
+`run(cfg_path)` construye los componentes reales y delega en `App`, que los recibe
+inyectados (captura, pose, panel, sesión de logs, reloj y espera) para poder probarlo
+sin cámara ni ventana. Los componentes no escriben logs: la app registra sus eventos.
+En esta tarea la retro es fija ("Lanzamiento n registrado"); la evaluación llega después.
+"""
+
+import sys
+import time
+import traceback
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+
+from coach.buffer import RingBuffer
+from coach.capture import Capture
+from coach.config import config_hash, load_config, resolve_path
+from coach.display import KEY_Q, KEY_SPACE, Display
+from coach.logs import Session
+from coach.pose import N_LANDMARKS, PoseEstimator
+from coach.types import Feedback, FrameSample, ThrowWindow
+
+PLAYER_ID = "jugador_1"
+PLAYER_LABEL = "JUGADOR 1"
+IDLE_SLEEP_S = 0.002  # espera cuando no hay frame nuevo (evita el bucle ocupado)
+HEALTH_CHECK_INTERVAL_MS = 1000
+EXCEPTION_LOG_MIN_INTERVAL_MS = 1000  # como máximo una traza por segundo y tipo en el log
+IMPACTS_READER_STATE = "off"  # lector de impactos: llega en la Tarea 9
+VISIBILITY = 3  # columna de visibility en landmarks (x, y, z, visibility, presence)
+# Hombro, codo, muñeca y cadera del brazo de tiro (índices de MediaPipe Pose).
+ARM_JOINTS = {"right": (12, 14, 16, 24), "left": (11, 13, 15, 23)}
+
+
+def monotonic_ms() -> int:
+    return time.monotonic_ns() // 1_000_000
+
+
+class PerfStats:
+    """Contadores de rendimiento de un intervalo de `perf_summary`."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self) -> None:
+        self._frames = 0
+        self._latencies_ms: list[int] = []
+        self._low_confidence = 0
+
+    def add_frame(self, latency_ms: int, low_confidence: bool) -> None:
+        self._frames += 1
+        self._latencies_ms.append(latency_ms)
+        self._low_confidence += int(low_confidence)
+
+    def summary(self, elapsed_ms: int, impacts_reader: str = IMPACTS_READER_STATE) -> dict:
+        """Los cinco campos de `perf_summary`; None donde no hubo frames."""
+        lat = np.asarray(self._latencies_ms, dtype=np.float64)
+        frames = self._frames
+        return {
+            "fps": frames * 1000.0 / elapsed_ms if elapsed_ms > 0 else None,
+            "pose_latency_ms_p50": float(np.percentile(lat, 50)) if lat.size else None,
+            "pose_latency_ms_p95": float(np.percentile(lat, 95)) if lat.size else None,
+            "low_confidence_pct": 100.0 * self._low_confidence / frames if frames else None,
+            "impacts_reader": impacts_reader,
+        }
+
+
+class CameraMonitor:
+    """Detecta los cambios de `capture.alive()` y dice qué evento registrar."""
+
+    def __init__(self):
+        self.alive = False
+        self._seen = False
+
+    def update(self, alive: bool) -> str | None:
+        """'camera_info' (primer frame), 'camera_lost', 'camera_recovered' o None si no cambió."""
+        if alive == self.alive:
+            return None
+        self.alive = alive
+        if not alive:
+            return "camera_lost"
+        event = "camera_recovered" if self._seen else "camera_info"
+        self._seen = True
+        return event
+
+
+class ExceptionThrottle:
+    """Limita las trazas de un tipo de excepción a una por intervalo y cuenta las omitidas."""
+
+    def __init__(self, min_interval_ms: int = EXCEPTION_LOG_MIN_INTERVAL_MS):
+        self._min_interval_ms = min_interval_ms
+        self._last_ms: int | None = None
+        self.total = 0
+        self.suppressed = 0  # omitidas desde la última línea escrita
+
+    def should_log(self, now_ms: int) -> int | None:
+        """Cuenta una excepción; devuelve cuántas se omitieron antes si toca escribirla, o None."""
+        self.total += 1
+        if self._last_ms is not None and now_ms - self._last_ms < self._min_interval_ms:
+            self.suppressed += 1
+            return None
+        suppressed, self.suppressed = self.suppressed, 0
+        self._last_ms = now_ms
+        return suppressed
+
+
+class App:
+    """Estado y bucle principal; todo lo externo llega inyectado."""
+
+    def __init__(
+        self,
+        cfg: dict,
+        *,
+        session,
+        capture,
+        pose,
+        display,
+        clock: Callable[[], int] = monotonic_ms,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        self._session = session
+        self._capture = capture
+        self._pose = pose
+        self._display = display
+        self._clock = clock
+        self._sleep = sleep
+
+        self._buffer = RingBuffer(cfg["buffer"]["seconds"])
+        self._manual_window_ms = round(cfg["detector"]["manual_window_s"] * 1000)
+        self._summary_interval_ms = round(cfg["diagnostics"]["summary_interval_s"] * 1000)
+        self._min_visibility = cfg["quality"]["min_visibility"]
+        self._arm_joints = list(ARM_JOINTS[cfg["arm"]["side"]])
+        self._target = cfg["session"]["target"]
+        self._config_hash = config_hash(cfg)
+        self._header = f"{PLAYER_LABEL} · objetivo: {self._target}"
+
+        self._camera = CameraMonitor()
+        self._perf = PerfStats()
+        self._frame_errors = ExceptionThrottle()
+        self._camera_errors = ExceptionThrottle()
+        self._throw_count = 0
+        self._stop_reason: str | None = None
+        self._shut_down = False
+        self._last_summary_ms = 0
+        self._last_health_ms = 0
+        self._last_health_errors = 0
+
+    # --- ciclo de vida ---
+
+    def start(self) -> None:
+        now = self._clock()
+        self._last_summary_ms = now
+        self._last_health_ms = now
+        self._last_health_errors = self._session.health()["errors"]
+        self._session.emit("diagnostics", "display_info", **self._display.info())
+        if self._display.fallback:
+            self._session.emit(
+                "diagnostics", "display_fallback", reason=self._display.fallback_reason, display=self._display.info()
+            )
+        self._display.show_state("camera_lost", self._header)  # esperando el primer frame
+        self._capture.start()
+
+    def step(self) -> bool:
+        """Una iteración del bucle; devuelve False cuando hay que salir."""
+        if self._stop_reason is not None:
+            return False
+        self._poll_camera()
+        item = self._next_frame()
+        if item is not None:
+            self._handle_frame(*item)
+        self._handle_keys()
+        self._periodic(self._clock())
+        if item is None and self._stop_reason is None:
+            self._sleep(IDLE_SLEEP_S)
+        return self._stop_reason is None
+
+    def run(self, max_iterations: int | None = None) -> None:
+        """start + step hasta `Q` (o `max_iterations`); siempre cierra todo al salir."""
+        reason = "exception"
+        try:
+            self.start()
+            i = 0
+            while max_iterations is None or i < max_iterations:
+                i += 1
+                if not self.step():
+                    break
+            reason = self._stop_reason or "max_iterations"
+        except KeyboardInterrupt:
+            reason = "interrupt"
+        except Exception:
+            self._session.emit("diagnostics", "app_exception", traceback=traceback.format_exc())
+            raise
+        finally:
+            self.shutdown(reason)
+
+    def shutdown(self, reason: str) -> None:
+        """Registra `app_stop`, detiene captura, pose y panel, y cierra la sesión (idempotente)."""
+        if self._shut_down:
+            return
+        self._shut_down = True
+        steps = (
+            ("app_stop", lambda: self._session.emit(
+                "diagnostics",
+                "app_stop",
+                reason=reason,
+                throws=self._throw_count,
+                frame_exceptions_total=self._frame_errors.total,
+                frame_exceptions_suppressed=self._frame_errors.suppressed,
+                camera_exceptions_total=self._camera_errors.total,
+                camera_exceptions_suppressed=self._camera_errors.suppressed,
+            )),
+            ("capture", self._capture.stop),
+            ("pose", self._pose.close),
+            ("display", self._display.close),
+        )
+        for component, fn in steps:
+            try:
+                fn()
+            except Exception:
+                self._session.emit(
+                    "diagnostics", "shutdown_exception", component=component, traceback=traceback.format_exc()
+                )
+        self._session.close()  # sin close() el hilo escritor (daemon) perdería las últimas líneas
+
+    # --- cámara ---
+
+    def _poll_camera(self) -> None:
+        """Registra y muestra los cambios de estado de la cámara; un fallo aquí no detiene el bucle."""
+        try:
+            event = self._camera.update(self._capture.alive())
+            if event is None:
+                return
+            self._session.emit("diagnostics", event, **self._capture.info())
+            self._display.show_state("ready" if self._camera.alive else "camera_lost", self._header)
+        except Exception:
+            self._log_exception(self._camera_errors, "camera_exception")
+
+    def _next_frame(self) -> tuple[np.ndarray, int] | None:
+        try:
+            return self._capture.latest()
+        except Exception:
+            self._log_exception(self._camera_errors, "camera_exception")
+            return None
+
+    # --- frames ---
+
+    def _handle_frame(self, frame: np.ndarray, t_capture_ms) -> None:
+        t_capture_ms = int(t_capture_ms)
+        try:
+            self._process_frame(frame, t_capture_ms)
+        except Exception:
+            self._log_exception(self._frame_errors, "frame_exception", t_capture_ms=t_capture_ms)
+
+    def _process_frame(self, frame: np.ndarray, t_capture_ms: int) -> None:
+        t0 = self._clock()
+        landmarks = self._pose.detect(frame, t_capture_ms)
+        latency_ms = self._clock() - t0
+        if landmarks is None:
+            # Sin pose: NaN mantiene continua la base de tiempo; el log lo escribe como null.
+            landmarks = np.full((N_LANDMARKS, 5), np.nan)
+            low_confidence = True
+        else:
+            landmarks = np.asarray(landmarks, dtype=np.float64)
+            vis = landmarks[self._arm_joints, VISIBILITY]
+            low_confidence = not bool(np.all(vis >= self._min_visibility))
+        height, width = frame.shape[:2]
+        self._buffer.push(FrameSample(t_capture_ms, int(width), int(height), landmarks))
+        self._perf.add_frame(latency_ms, low_confidence)
+
+    def _log_exception(self, throttle: ExceptionThrottle, event: str, **fields) -> None:
+        """Llamar dentro de un `except`: escribe la traza si el limitador lo permite."""
+        suppressed = throttle.should_log(self._clock())
+        if suppressed is not None:
+            self._session.emit(
+                "diagnostics", event, traceback=traceback.format_exc(), suppressed_count=suppressed, **fields
+            )
+
+    # --- teclado y disparo manual ---
+
+    def _handle_keys(self) -> None:
+        for key in self._display.poll_keys():
+            if key == KEY_Q:
+                self._stop_reason = "quit_key"
+                break
+            if key == KEY_SPACE:
+                try:
+                    self._manual_trigger(self._clock())
+                except Exception:
+                    self._session.emit("diagnostics", "trigger_exception", traceback=traceback.format_exc())
+
+    def _manual_trigger(self, t_press_ms: int) -> None:
+        frames = self._buffer.window(t_press_ms, self._manual_window_ms, 0)
+        alive = self._camera.alive
+        if not frames:
+            reason = "no_frames_in_window" if alive else "camera_not_alive"
+            self._session.emit(
+                "diagnostics",
+                "manual_trigger_ignored",
+                reason=reason,
+                t_press_ms=t_press_ms,
+                camera_alive=alive,
+            )
+            self._display.show_state("ready" if alive else "camera_lost", self._header)
+            return
+        # La Tarea 7 cambia peak_index por el pico de velocidad de la muñeca.
+        window = ThrowWindow(frames=frames, peak_index=len(frames) - 1, trigger="manual")
+        t_release_ms = window.frames[window.peak_index].t_capture_ms
+        n = self._throw_count + 1
+        fb = Feedback(
+            kind="collecting",
+            observation=f"Lanzamiento {n} registrado",
+            suggestion="",
+            label="",
+            metric=None,
+            joint=None,
+            target_pose=None,
+            z={},
+            mode=None,
+            case=None,
+            rule_id=None,
+            rules_evaluated=(),
+            conflict=False,
+            conflict_rules=(),
+        )
+        # Primero se dibuja y después se escribe el log (C1, principios §1).
+        self._display.show_feedback(fb, None, None, None)
+        release_to_display_ms = self._clock() - t_release_ms
+        self._throw_count = n
+        last = window.frames[-1]
+        self._session.emit(
+            "throws",
+            "throw",
+            throw_id=f"{self._session.session_id}-{n:04d}",
+            throw_number=n,
+            player_id=PLAYER_ID,
+            target=self._target,
+            trigger=window.trigger,
+            config_hash=self._config_hash,
+            width=last.width,
+            height=last.height,
+            t_press_ms=t_press_ms,
+            frames=[{"t_capture_ms": f.t_capture_ms, "landmarks": f.landmarks} for f in window.frames],
+            peak_index=window.peak_index,
+            t_release_ms=t_release_ms,
+            release_to_display_ms=release_to_display_ms,
+            kind=fb.kind,
+            observation=fb.observation,
+            suggestion=fb.suggestion,
+            label=fb.label,
+        )
+
+    # --- tareas periódicas ---
+
+    def _periodic(self, now: int) -> None:
+        if now - self._last_summary_ms >= self._summary_interval_ms:
+            self._session.emit("diagnostics", "perf_summary", **self._perf.summary(now - self._last_summary_ms))
+            self._last_summary_ms = now
+            self._perf.reset()
+        if now - self._last_health_ms >= HEALTH_CHECK_INTERVAL_MS:
+            self._check_log_health(now)
+
+    def _check_log_health(self, now: int) -> None:
+        self._last_health_ms = now
+        health = self._session.health()
+        if health["errors"] > self._last_health_errors:
+            # Fallo interno: a la terminal y a diagnostics, nunca a la pared (principios §6).
+            print(
+                f"[coach] logs: {health['errors']} fallo(s) de escritura en total; "
+                f"último: {health['last_error']}",
+                file=sys.stderr,
+                flush=True,
+            )
+            try:
+                self._session.emit("diagnostics", "log_writer_health", **health)
+            except Exception:
+                # Seguro: la línea de stderr ya salió y emit solo lanza ValueError por un fallo de programación.
+                pass
+        self._last_health_errors = health["errors"]
+
+
+def run_loop(
+    cfg: dict,
+    *,
+    session,
+    capture,
+    pose,
+    display,
+    clock: Callable[[], int] = monotonic_ms,
+    sleep: Callable[[float], None] = time.sleep,
+    max_iterations: int | None = None,
+) -> None:
+    """Atajo: construye `App` con los componentes dados y lo ejecuta hasta salir."""
+    App(cfg, session=session, capture=capture, pose=pose, display=display, clock=clock, sleep=sleep).run(
+        max_iterations
+    )
+
+
+def run(cfg_path: Path) -> None:
+    """Arranca coach/ con los componentes reales (cámara, MediaPipe y pygame)."""
+    cfg_path = Path(cfg_path).resolve()
+    cfg = load_config(cfg_path)
+    config_dir = cfg_path.parent
+    session = Session(config_dir / "logs", cfg_path, config_dir / "rules.toml")
+    built: list = []
+    try:
+        cam = cfg["camera"]
+        capture = Capture(
+            cam["index"],
+            cam["width"],
+            cam["height"],
+            lost_after_failed_reads=cam["lost_after_failed_reads"],
+            reopen_interval_s=cam["reopen_interval_s"],
+        )
+        built.append(capture.stop)
+        pose = PoseEstimator(resolve_path(cfg_path, cfg["pose"]["model"]))
+        built.append(pose.close)
+        display = Display(cfg, config_dir / "calibration.local.toml")
+        built.append(display.close)
+        # App lee claves del config (p. ej. arm.side): un config mal escrito falla aquí, protegido.
+        app = App(cfg, session=session, capture=capture, pose=pose, display=display)
+    except Exception:
+        session.emit("diagnostics", "startup_exception", traceback=traceback.format_exc())
+        for close in reversed(built):
+            try:
+                close()
+            except Exception:
+                session.emit("diagnostics", "shutdown_exception", traceback=traceback.format_exc())
+        session.close()
+        raise
+    app.run()

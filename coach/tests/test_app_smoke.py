@@ -1,0 +1,677 @@
+"""Bucle principal con captura, pose, panel y reloj falsos y una Session real en tmp_path."""
+
+import json
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from coach.app import App
+from coach.config import config_hash, load_config
+from coach.logs import Session
+
+COACH_DIR = Path(__file__).resolve().parents[1]
+CONFIG_PATH = COACH_DIR / "config.toml"
+RULES_PATH = COACH_DIR / "rules.toml"
+COMMON = {"schema_version", "session_id", "ts", "t_mono_ms", "event"}
+PERF_FIELDS = {"fps", "pose_latency_ms_p50", "pose_latency_ms_p95", "low_confidence_pct", "impacts_reader"}
+
+
+def read_lines(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+class FakeClock:
+    def __init__(self, t: int = 0):
+        self.t = t
+
+    def __call__(self) -> int:
+        return self.t
+
+
+class FakeCapture:
+    def __init__(self, alive: bool = True):
+        self.is_alive = alive
+        self.frames: deque = deque()
+        self.started = False
+        self.stopped = False
+
+    def start(self):
+        self.started = True
+
+    def alive(self):
+        return self.is_alive
+
+    def latest(self):
+        return self.frames.popleft() if self.frames else None
+
+    def info(self):
+        return {
+            "index": 1,
+            "requested_width": 1280,
+            "requested_height": 720,
+            "actual_width": 1280 if self.is_alive else None,
+            "actual_height": 720 if self.is_alive else None,
+            "reported_fps": 30.0,
+            "failed_reads_total": 0 if self.is_alive else 30,
+            "last_error": None if self.is_alive else "dispositivo no abierto",
+        }
+
+    def stop(self):
+        self.stopped = True
+
+
+class FakePose:
+    """Devuelve una pose fija; puede fallar, no detectar o tardar (avanza el reloj)."""
+
+    def __init__(self, clock: FakeClock, latency_ms: int = 0):
+        self.clock = clock
+        self.latency_ms = latency_ms
+        self.raise_at: set[int] = set()
+        self.none_at: set[int] = set()
+        self.closed = False
+
+    def detect(self, frame, t_ms):
+        self.clock.t += self.latency_ms
+        if t_ms in self.raise_at:
+            raise RuntimeError(f"pose falló en {t_ms}")
+        if t_ms in self.none_at:
+            return None
+        lm = np.full((33, 5), 0.5)
+        lm[:, 3] = 0.9  # visibility
+        lm[0, 0] = t_ms / 1000.0  # marca para reconocer el frame
+        return lm
+
+    def close(self):
+        self.closed = True
+
+
+class FakeDisplay:
+    def __init__(self, record: list, clock: FakeClock, on_feedback=None):
+        self.record = record
+        self.clock = clock
+        self.on_feedback = on_feedback
+        self.keys: list[str] = []
+        self.fallback = False
+        self.fallback_reason = None
+        self.closed = False
+        self.poll_raises_after: int | None = None
+        self._polls = 0
+
+    def info(self):
+        return {"fallback": self.fallback}
+
+    def show_state(self, state, header):
+        self.record.append(("show_state", state))
+
+    def show_feedback(self, fb, current, ref, impact):
+        self.record.append(("show_feedback", fb))
+        if self.on_feedback:
+            self.on_feedback(fb)
+        self.clock.t += 7  # el render tarda 7 ms
+
+    def add_impact(self, impact):
+        self.record.append(("add_impact", impact))
+
+    def poll_keys(self):
+        self._polls += 1
+        if self.poll_raises_after is not None and self._polls > self.poll_raises_after:
+            raise RuntimeError("panel roto")
+        keys, self.keys = self.keys, []
+        return keys
+
+    def close(self):
+        self.closed = True
+
+
+class SpySession:
+    """Delega en una Session real y registra emit/close en la lista compartida."""
+
+    def __init__(self, session: Session, record: list):
+        self._s = session
+        self.record = record
+        self.closed = False
+        self.health_override = None
+
+    def emit(self, stream, event, /, **fields):
+        self.record.append(("emit", stream, event))
+        self._s.emit(stream, event, **fields)
+
+    def health(self):
+        return self.health_override() if self.health_override else self._s.health()
+
+    def close(self):
+        self.closed = True
+        self._s.close()
+
+    def __getattr__(self, name):
+        return getattr(self._s, name)
+
+
+@pytest.fixture
+def rig(tmp_path):
+    cfg = load_config(CONFIG_PATH)
+    record: list = []
+    clock = FakeClock(0)
+    session = SpySession(Session(tmp_path / "logs", CONFIG_PATH, RULES_PATH), record)
+    capture = FakeCapture()
+    pose = FakePose(clock)
+    display = FakeDisplay(record, clock)
+    sleeps: list[float] = []
+    app = App(
+        cfg,
+        session=session,
+        capture=capture,
+        pose=pose,
+        display=display,
+        clock=clock,
+        sleep=sleeps.append,
+    )
+
+    class Rig:
+        pass
+
+    r = Rig()
+    r.cfg, r.record, r.clock, r.session, r.capture = cfg, record, clock, session, capture
+    r.pose, r.display, r.app, r.sleeps = pose, display, app, sleeps
+    r.dir = session.dir
+
+    def frame_step(t: int):
+        """Avanza el reloj a t, deja un frame capturado en t y ejecuta una iteración."""
+        clock.t = t
+        capture.frames.append((np.zeros((720, 1280, 3), dtype=np.uint8), t))
+        return app.step()
+
+    r.frame_step = frame_step
+    yield r
+    session._s.close()
+
+
+def events(rig, stream="diagnostics"):
+    return read_lines(rig.dir / f"{stream}.jsonl")
+
+
+def test_app_smoke(rig):
+    seen_during_render = []
+
+    def check_not_logged_yet(fb):
+        rig.session.drain()
+        seen_during_render.append([r for r in events(rig, "throws") if r["event"] == "throw"])
+
+    rig.display.on_feedback = check_not_logged_yet
+    rig.app.start()
+    assert rig.capture.started
+    for i in range(1, 11):
+        rig.frame_step(i * 33)
+    rig.display.keys.append("space")
+    rig.frame_step(11 * 33)
+    rig.app.shutdown("test")
+
+    throws = [r for r in events(rig, "throws") if r["event"] == "throw"]
+    assert len(throws) == 1
+    rec = throws[0]
+    assert COMMON <= set(rec)
+    assert rec["session_id"] == rig.session.session_id
+    assert rec["throw_id"] == f"{rig.session.session_id}-0001"
+    assert rec["throw_number"] == 1
+    assert rec["player_id"] == "jugador_1"
+    assert rec["target"] == rig.cfg["session"]["target"]
+    assert rec["trigger"] == "manual"
+    assert rec["config_hash"] == config_hash(rig.cfg)
+    assert rec["width"] == 1280 and rec["height"] == 720
+    frames = rec["frames"]
+    assert [f["t_capture_ms"] for f in frames] == [i * 33 for i in range(1, 12)]
+    assert all(np.array(f["landmarks"]).shape == (33, 5) for f in frames)
+    assert frames[3]["landmarks"][0][0] == pytest.approx(4 * 33 / 1000.0)  # crudos, sin tocar
+    assert rec["peak_index"] == len(frames) - 1
+    assert rec["t_release_ms"] == frames[-1]["t_capture_ms"]
+    assert rec["release_to_display_ms"] == 7  # medido después del render
+    assert rec["kind"] == "collecting"
+    assert rec["observation"] == "Lanzamiento 1 registrado"
+    assert rec["suggestion"] == "" and rec["label"] == ""
+
+    # Render antes del log.
+    names = [r[:3] if r[0] == "emit" else r[:1] for r in rig.record]
+    i_render = names.index(("show_feedback",))
+    i_log = names.index(("emit", "throws", "throw"))
+    assert i_render < i_log
+    assert seen_during_render == [[]]
+    fb = rig.record[i_render][1]
+    assert fb.kind == "collecting" and fb.observation == "Lanzamiento 1 registrado"
+
+    diag = [r["event"] for r in events(rig)]
+    assert diag[0] == "session_start"
+    assert "camera_info" in diag
+    assert diag[-1] == "app_stop"
+    assert rig.session.closed
+
+
+def test_second_throw_numbering(rig):
+    rig.app.start()
+    for i in range(1, 6):
+        rig.frame_step(i * 33)
+    rig.display.keys.append("space")
+    rig.frame_step(6 * 33)
+    rig.display.keys.append("space")
+    rig.frame_step(7 * 33)
+    rig.app.shutdown("test")
+    throws = [r for r in events(rig, "throws") if r["event"] == "throw"]
+    assert [t["throw_number"] for t in throws] == [1, 2]
+    assert throws[1]["observation"] == "Lanzamiento 2 registrado"
+    assert throws[1]["throw_id"].endswith("-0002")
+
+
+def test_manual_window_is_last_1_5_s(rig):
+    rig.app.start()
+    for t in range(100, 3001, 100):
+        rig.frame_step(t)
+    rig.display.keys.append("space")
+    rig.frame_step(3100)
+    rig.app.shutdown("test")
+    rec = [r for r in events(rig, "throws") if r["event"] == "throw"][0]
+    assert [f["t_capture_ms"] for f in rec["frames"]] == list(range(1600, 3101, 100))
+
+
+def test_perf_summary_emitted(rig):
+    rig.pose.latency_ms = 20
+    rig.pose.none_at = {i * 100 for i in range(5, 61, 5)}  # 1 de cada 5 sin pose
+    rig.clock.t = 20  # cada iteración termina 20 ms (latencia de pose) después de su frame
+    rig.app.start()
+    for i in range(1, 61):
+        rig.frame_step(i * 100)  # 6 s en total; el primer resumen vence a los 5 s
+    rig.app.shutdown("test")
+    summaries = [r for r in events(rig) if r["event"] == "perf_summary"]
+    assert len(summaries) == 1
+    s = summaries[0]
+    assert set(s) - COMMON == PERF_FIELDS
+    assert s["fps"] == pytest.approx(10.0)
+    assert s["pose_latency_ms_p50"] == pytest.approx(20.0)
+    assert s["pose_latency_ms_p95"] == pytest.approx(20.0)
+    assert s["low_confidence_pct"] == pytest.approx(20.0)
+    assert s["impacts_reader"] == "off"
+
+
+def test_low_visibility_counts_as_low_confidence(rig):
+    side = rig.cfg["arm"]["side"]
+    wrist = 16 if side == "right" else 15
+    other_wrist = 15 if side == "right" else 16
+    orig = rig.pose.detect
+
+    def detect(frame, t_ms):
+        lm = orig(frame, t_ms)
+        if t_ms <= 2500:
+            lm[wrist, 3] = 0.1  # muñeca del brazo de tiro poco visible
+        else:
+            lm[other_wrist, 3] = 0.1  # el otro brazo no cuenta
+        return lm
+
+    rig.pose.detect = detect
+    rig.app.start()
+    for i in range(1, 51):
+        rig.frame_step(i * 100)
+    rig.app.shutdown("test")
+    s = [r for r in events(rig) if r["event"] == "perf_summary"][0]
+    assert s["low_confidence_pct"] == pytest.approx(50.0)
+
+
+def test_camera_lost_event_emitted(rig):
+    rig.capture.is_alive = False
+    rig.app.start()
+    assert [r for r in rig.record if r[0] == "show_state"] == [("show_state", "camera_lost")]  # esperando cámara
+    for t in (10, 20, 30):
+        rig.clock.t = t
+        rig.app.step()
+    rig.session.drain()
+    assert not [r for r in events(rig) if r["event"] == "camera_lost"]
+
+    rig.capture.is_alive = True
+    rig.frame_step(40)
+    rig.capture.is_alive = False
+    rig.clock.t = 50
+    rig.app.step()
+    rig.clock.t = 60
+    rig.app.step()  # sigue perdida: un solo evento
+    rig.capture.is_alive = True
+    rig.frame_step(70)
+    rig.app.shutdown("test")
+
+    diag = [r for r in events(rig) if r["event"] in ("camera_info", "camera_lost", "camera_recovered")]
+    assert [r["event"] for r in diag] == ["camera_info", "camera_lost", "camera_recovered"]
+    assert diag[0]["actual_width"] == 1280
+    lost = diag[1]
+    assert lost["last_error"] == "dispositivo no abierto"
+    assert lost["failed_reads_total"] == 30
+    states = [r[1] for r in rig.record if r[0] == "show_state"]
+    assert states == ["camera_lost", "ready", "camera_lost", "ready"]
+
+
+def test_frame_exception_logged_and_loop_continues(rig):
+    rig.pose.raise_at = {100}
+    rig.app.start()
+    for t in (100, 200, 300):
+        assert rig.frame_step(t) is True
+    rig.display.keys.append("space")
+    rig.frame_step(400)
+    rig.app.shutdown("test")
+    exc = [r for r in events(rig) if r["event"] == "frame_exception"]
+    assert len(exc) == 1
+    assert "RuntimeError" in exc[0]["traceback"] and "pose falló en 100" in exc[0]["traceback"]
+    assert exc[0]["t_capture_ms"] == 100
+    rec = [r for r in events(rig, "throws") if r["event"] == "throw"][0]
+    assert [f["t_capture_ms"] for f in rec["frames"]] == [200, 300, 400]
+
+
+def test_missing_pose_is_pushed_as_nan(rig):
+    rig.pose.none_at = {200}
+    rig.app.start()
+    for t in (100, 200, 300):
+        rig.frame_step(t)
+    rig.display.keys.append("space")
+    rig.frame_step(400)
+    rig.app.shutdown("test")
+    rec = [r for r in events(rig, "throws") if r["event"] == "throw"][0]
+    assert [f["t_capture_ms"] for f in rec["frames"]] == [100, 200, 300, 400]
+    missing = rec["frames"][1]["landmarks"]
+    assert len(missing) == 33 and all(v is None for row in missing for v in row)
+
+
+def test_space_with_empty_buffer_is_ignored(rig):
+    rig.capture.is_alive = False
+    rig.app.start()
+    rig.display.keys.append("space")
+    rig.clock.t = 10
+    rig.app.step()
+    rig.app.shutdown("test")
+    assert not [r for r in events(rig, "throws") if r["event"] == "throw"]
+    ignored = [r for r in events(rig) if r["event"] == "manual_trigger_ignored"]
+    assert len(ignored) == 1
+    assert ignored[0]["reason"] == "camera_not_alive"
+    assert not [r for r in rig.record if r[0] == "show_feedback"]
+    assert [r[1] for r in rig.record if r[0] == "show_state"][-1] == "camera_lost"
+
+
+def test_q_quits_and_idle_loop_sleeps(rig):
+    rig.capture.is_alive = False
+
+    calls = {"n": 0}
+    orig_poll = rig.display.poll_keys
+
+    def poll():
+        calls["n"] += 1
+        if calls["n"] == 3:
+            rig.display.keys.append("q")
+        return orig_poll()
+
+    rig.display.poll_keys = poll
+    rig.app.run(max_iterations=1000)
+    assert calls["n"] == 3
+    assert rig.sleeps and all(0 < s <= 0.002 for s in rig.sleeps)
+    stop = [r for r in events(rig) if r["event"] == "app_stop"]
+    assert len(stop) == 1 and stop[0]["reason"] == "quit_key"
+    assert rig.session.closed and rig.capture.stopped and rig.pose.closed and rig.display.closed
+
+
+def test_session_closed_even_when_loop_raises(rig):
+    rig.display.poll_raises_after = 2
+    with pytest.raises(RuntimeError, match="panel roto"):
+        rig.app.run(max_iterations=100)
+    assert rig.session.closed and rig.capture.stopped and rig.pose.closed and rig.display.closed
+    diag = events(rig)
+    exc = [r for r in diag if r["event"] == "app_exception"]
+    assert len(exc) == 1 and "panel roto" in exc[0]["traceback"]
+    assert diag[-1]["event"] == "app_stop" and diag[-1]["reason"] == "exception"
+
+
+def test_display_fallback_emitted(rig):
+    rig.display.fallback = True
+    rig.display.fallback_reason = "solo hay 1 pantalla"
+    rig.app.start()
+    rig.app.shutdown("test")
+    fb = [r for r in events(rig) if r["event"] == "display_fallback"]
+    assert len(fb) == 1 and fb[0]["reason"] == "solo hay 1 pantalla"
+
+
+def test_log_writer_health_reported_on_terminal(rig, capsys):
+    state = {"errors": 0}
+    rig.session.health_override = lambda: {
+        "ok": state["errors"] == 0,
+        "errors": state["errors"],
+        "last_error": "OSError: disco lleno" if state["errors"] else None,
+        "queued": 0,
+    }
+    rig.app.start()
+    rig.clock.t = 500
+    rig.app.step()
+    state["errors"] = 2
+    rig.clock.t = 900
+    rig.app.step()  # aún no pasa 1 s desde la última comprobación
+    assert "disco lleno" not in capsys.readouterr().err
+    rig.clock.t = 1000
+    rig.app.step()
+    rig.clock.t = 2000
+    rig.app.step()  # sin errores nuevos: nada más
+    rig.app.shutdown("test")
+    err = capsys.readouterr().err
+    assert err.count("disco lleno") == 1
+    health = [r for r in events(rig) if r["event"] == "log_writer_health"]
+    assert len(health) == 1 and health[0]["errors"] == 2
+
+
+def _copy_config(tmp_path: Path) -> Path:
+    cfg_dir = tmp_path / "coachdir"
+    cfg_dir.mkdir()
+    (cfg_dir / "config.toml").write_bytes(CONFIG_PATH.read_bytes())
+    (cfg_dir / "rules.toml").write_bytes(RULES_PATH.read_bytes())
+    return cfg_dir / "config.toml"
+
+
+def test_run_wires_paths_and_quits(tmp_path, monkeypatch):
+    from coach import app as app_mod
+
+    cfg_path = _copy_config(tmp_path)
+    built = {}
+
+    class Cap(FakeCapture):
+        def __init__(self, index, width, height, **kw):
+            super().__init__(alive=False)
+            built["capture"] = (index, width, height, kw, self)
+
+    class Pose(FakePose):
+        def __init__(self, model_path):
+            super().__init__(FakeClock())
+            built["model"] = model_path
+            built["pose"] = self
+
+    class Disp(FakeDisplay):
+        def __init__(self, cfg, calibration_path):
+            super().__init__([], FakeClock())
+            built["calibration"] = calibration_path
+            built["display"] = self
+
+        def poll_keys(self):
+            return ["q"]
+
+    monkeypatch.setattr(app_mod, "Capture", Cap)
+    monkeypatch.setattr(app_mod, "PoseEstimator", Pose)
+    monkeypatch.setattr(app_mod, "Display", Disp)
+    app_mod.run(cfg_path)
+
+    cfg = load_config(cfg_path)
+    index, width, height, kw, cap = built["capture"]
+    assert (index, width, height) == (cfg["camera"]["index"], cfg["camera"]["width"], cfg["camera"]["height"])
+    assert kw == {
+        "lost_after_failed_reads": cfg["camera"]["lost_after_failed_reads"],
+        "reopen_interval_s": cfg["camera"]["reopen_interval_s"],
+    }
+    assert built["model"] == (cfg_path.parent / cfg["pose"]["model"]).resolve()
+    assert built["calibration"] == cfg_path.parent / "calibration.local.toml"
+    assert cap.started and cap.stopped and built["pose"].closed and built["display"].closed
+    (session_dir,) = (cfg_path.parent / "logs").iterdir()
+    diag = read_lines(session_dir / "diagnostics.jsonl")
+    assert diag[0]["event"] == "session_start"
+    assert diag[-1]["event"] == "app_stop" and diag[-1]["reason"] == "quit_key"
+
+
+def test_run_startup_failure_closes_session(tmp_path, monkeypatch):
+    from coach import app as app_mod
+
+    cfg_path = _copy_config(tmp_path)
+    caps = []
+
+    class Cap(FakeCapture):
+        def __init__(self, *a, **kw):
+            super().__init__()
+            caps.append(self)
+
+    def no_model(model_path):
+        raise FileNotFoundError(f"No existe el modelo de pose: {model_path}")
+
+    monkeypatch.setattr(app_mod, "Capture", Cap)
+    monkeypatch.setattr(app_mod, "PoseEstimator", no_model)
+    with pytest.raises(FileNotFoundError):
+        app_mod.run(cfg_path)
+    assert caps[0].stopped
+    (session_dir,) = (cfg_path.parent / "logs").iterdir()
+    diag = read_lines(session_dir / "diagnostics.jsonl")
+    assert diag[-1]["event"] == "startup_exception"
+    assert "No existe el modelo de pose" in diag[-1]["traceback"]
+
+
+def test_run_bad_config_after_build_cleans_up(tmp_path, monkeypatch):
+    from coach import app as app_mod
+
+    cfg_path = _copy_config(tmp_path)
+    text = cfg_path.read_text(encoding="utf-8")
+    assert 'side = "right"' in text
+    cfg_path.write_text(text.replace('side = "right"', 'side = "Right"'), encoding="utf-8")
+    built = {}
+    closed = []
+
+    class Sess(Session):
+        def close(self):
+            closed.append(True)
+            super().close()
+
+    class Cap(FakeCapture):
+        def __init__(self, *a, **kw):
+            super().__init__()
+            built["capture"] = self
+
+    class Pose(FakePose):
+        def __init__(self, model_path):
+            super().__init__(FakeClock())
+            built["pose"] = self
+
+    class Disp(FakeDisplay):
+        def __init__(self, cfg, calibration_path):
+            super().__init__([], FakeClock())
+            built["display"] = self
+
+    monkeypatch.setattr(app_mod, "Session", Sess)
+    monkeypatch.setattr(app_mod, "Capture", Cap)
+    monkeypatch.setattr(app_mod, "PoseEstimator", Pose)
+    monkeypatch.setattr(app_mod, "Display", Disp)
+    with pytest.raises(KeyError):
+        app_mod.run(cfg_path)
+    assert closed == [True]
+    assert built["capture"].stopped and built["pose"].closed and built["display"].closed
+    (session_dir,) = (cfg_path.parent / "logs").iterdir()
+    diag = read_lines(session_dir / "diagnostics.jsonl")
+    assert diag[0]["event"] == "session_start"
+    assert diag[-1]["event"] == "startup_exception"
+    assert "Right" in diag[-1]["traceback"]
+
+
+def test_frame_exception_rate_limited(rig):
+    rig.pose.raise_at = {100, 500, 1200, 1300}
+    rig.app.start()
+    for t in (100, 500, 1200, 1300, 1400):
+        assert rig.frame_step(t) is True
+    rig.app.shutdown("test")
+    diag = events(rig)
+    exc = [r for r in diag if r["event"] == "frame_exception"]
+    assert [(r["t_capture_ms"], r["suppressed_count"]) for r in exc] == [(100, 0), (1200, 1)]
+    stop = diag[-1]
+    assert stop["event"] == "app_stop"
+    assert stop["frame_exceptions_total"] == 4
+    assert stop["frame_exceptions_suppressed"] == 1  # el de 1300, aún sin línea propia
+
+
+def test_camera_transition_failure_does_not_end_app(rig):
+    def broken_info():
+        raise OSError("info roto")
+
+    rig.capture.info = broken_info
+    rig.app.start()
+    for t in (100, 200, 300):
+        assert rig.frame_step(t) is True
+    rig.display.keys.append("space")
+    assert rig.frame_step(400) is True
+    rig.app.shutdown("test")
+    diag = events(rig)
+    exc = [r for r in diag if r["event"] == "camera_exception"]
+    assert len(exc) == 1 and "info roto" in exc[0]["traceback"]
+    assert len([r for r in events(rig, "throws") if r["event"] == "throw"]) == 1
+
+
+def test_capture_latest_failure_does_not_end_app(rig):
+    calls = {"n": 0}
+    orig = rig.capture.latest
+
+    def flaky():
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError("buzón roto")
+        return orig()
+
+    rig.capture.latest = flaky
+    rig.app.start()
+    for t in (100, 200, 300):
+        assert rig.frame_step(t) is True
+    rig.app.shutdown("test")
+    exc = [r for r in events(rig) if r["event"] == "camera_exception"]
+    assert len(exc) == 1 and "buzón roto" in exc[0]["traceback"]
+
+
+def test_perf_stats_summary_and_reset():
+    from coach.app import PerfStats
+
+    stats = PerfStats()
+    assert stats.summary(5000) == {
+        "fps": 0.0,
+        "pose_latency_ms_p50": None,
+        "pose_latency_ms_p95": None,
+        "low_confidence_pct": None,
+        "impacts_reader": "off",
+    }
+    for i in range(10):
+        stats.add_frame(latency_ms=10 if i < 5 else 30, low_confidence=i < 2)
+    s = stats.summary(2000)
+    assert set(s) == PERF_FIELDS
+    assert s["fps"] == pytest.approx(5.0)
+    assert s["pose_latency_ms_p50"] == pytest.approx(20.0)
+    assert s["pose_latency_ms_p95"] == pytest.approx(30.0)
+    assert s["low_confidence_pct"] == pytest.approx(20.0)
+    stats.reset()
+    assert stats.summary(1000)["pose_latency_ms_p50"] is None
+
+
+def test_camera_monitor_edges():
+    from coach.app import CameraMonitor
+
+    mon = CameraMonitor()
+    assert mon.alive is False
+    assert [mon.update(a) for a in (False, False, True, True, False, False, True, False)] == [
+        None,
+        None,
+        "camera_info",
+        None,
+        "camera_lost",
+        None,
+        "camera_recovered",
+        "camera_lost",
+    ]
+    assert mon.alive is False

@@ -3,7 +3,7 @@
 # suavizado y calidad son iniciales del implementador (no técnicos).
 
 [camera]
-index = 0
+index = 0                    # iPhone por Continuity Camera en la Mac de Meyer, numeración de OpenCV (1 = FaceTime; ffmpeg numera distinto); puede cambiar con dos iPhones
 width = 1280                 # px
 height = 720                 # px
 lost_after_failed_reads = 30 # lecturas fallidas seguidas antes de dar la cámara por perdida

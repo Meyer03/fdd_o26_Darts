@@ -6,17 +6,68 @@
 
 **Goal:** Entrenador de dardos interactivo: detecta cada lanzamiento con la cámara, proyecta el movimiento realizado contra el recomendado con una sugerencia para el siguiente tiro, decidida por un motor híbrido (reglas de entrenadores con fuentes + mejores tiros del jugador), y relaciona la técnica con dónde cayó el dardo (vía `scoring/`).
 
-**Architecture:** Un proceso Python: hilo de captura (buzón de 1 frame), hilo escritor de logs, y el hilo principal con MediaPipe, detector, métricas, reglas, referencia, motor híbrido y pygame-ce. Reglas externas en `coach/rules.toml` versionado. Integración con `scoring/` solo por `shared/impacts.jsonl`. Funciones puras para todo lo evaluable, para que `replay` reproduzca la decisión y el texto.
+**Architecture:** Un proceso Python: hilo de captura (buzón de 1 frame), hilo escritor de logs, y el hilo principal con MediaPipe, detector, métricas, reglas, referencia, motor híbrido y pygame-ce. Reglas externas en `coach/rules.toml` versionado. Integración con `scoring/` solo leyendo `scoring/logs/current_session.json` → `darts.jsonl` (formato de `scoring/`). Funciones puras para todo lo evaluable, para que `replay` reproduzca la decisión y el texto.
 
 **Tech Stack:** Python 3.12, mediapipe 1.2.3 (Tasks API), numpy 2.5.4, opencv-contrib-python 5.0.0.93, pygame-ce 2.5.8, pytest 9.2.0, `json`/`tomllib` estándar.
 
-**Spec:** `docs/superpowers/specs/2026-12-03-ai-darts-coach-design.md` · Contrato: `docs/2026-12-03-contrato-coach-scoring.md` · Reglas: `docs/2026-12-03-principios-arquitectura.md`, `coach/AGENTS.md`.
+**Spec:** `docs/superpowers/specs/2026-12-03-ai-darts-coach-design.md` · Contrato: `docs/2026-12-03-formato-eventos-dardos.md` (el antiguo `2026-12-03-contrato-coach-scoring.md` está reemplazado) · Reglas: `docs/2026-12-03-principios-arquitectura.md`, `coach/AGENTS.md`.
+
+## Cómo ejecutar este plan (léelo primero en una sesión nueva)
+
+**Estado:** Meyer aprobó la spec (revisión 3) y este plan el 2026-12-03, y eligió **subagent-driven-development**. No pidas otra aprobación del plan. Esta sección manda sobre la skill cuando choquen, porque las reglas del repo (`AGENTS.md`, principios §0) están por encima de las skills.
+
+**Antes de la Tarea 1** (pasos de Meyer; el controlador le da los comandos y espera):
+1. **Crear la rama** desde `main` actualizado. Nunca trabajes en `main` ni en ramas `docs-*`.
+   ```bash
+   git switch main
+   ```
+   ```bash
+   git fetch origin
+   ```
+   ```bash
+   git merge origin/main
+   ```
+   ```bash
+   git switch -c coach-mvp
+   ```
+2. **Instalar el entorno y los modelos** (Tarea 1, Step 1). Si `pip` falla o falta un paquete, el controlador **se detiene** y avisa; ni él ni los subagentes instalan, descargan ni cambian versiones.
+
+**Adaptación de la skill a las reglas del repo:**
+- **Commits.** Los implementadores y revisores **nunca** ejecutan `git add/commit/push/merge/switch/stash/reset`, ni instalan o descargan nada. Cada tarea empieza con el árbol limpio, porque Meyer hizo el commit de la anterior. El paquete de revisión es el **árbol de trabajo contra `HEAD`**:
+  - `git status --short`;
+  - `git diff HEAD`;
+  - el contenido de los archivos nuevos sin seguimiento.
+
+  Se redirige a un archivo con esos tres. En el ledger, BASE es `HEAD` antes de la tarea.
+- **Al cerrar cada tarea** (revisión limpia o hallazgos aparcados con ruling), el controlador:
+  - lista los archivos creados o modificados;
+  - da a Meyer el bloque C del ritual: `git status`, `git add` **por ruta**, `git status`, `git commit -m "coach: …"`;
+  - **espera** a que Meyer confirme el commit antes de la siguiente tarea.
+
+  Un commit por tarea basta: la regla de "una hipótesis por commit" se cumple con la evidencia del PR. El push y el PR se hacen al final del día o cuando Meyer lo pida.
+- **Pasos "(usuario)" y pasos que necesitan hardware** (cámara, proyector, lanzar dardos, `lsof`): el controlador hace primero toda la parte de código y pruebas de la tarea, luego se detiene y le da a Meyer las instrucciones exactas y el resultado esperado. Sigue cuando Meyer reporta el resultado. Si un paso de hardware no es posible todavía (p. ej. no hay grabaciones), registra en el ledger qué queda pendiente y pasa a la siguiente tarea que no dependa de él.
+- **Cada dispatch** a un subagente incluye las rutas de:
+  - `AGENTS.md`, `docs/2026-12-03-principios-arquitectura.md` y `coach/AGENTS.md`;
+  - el brief de la tarea;
+  - la spec, citando la sección relevante.
+
+  Los subagentes no cargan solos `coach/CLAUDE.md`.
+- **Nombres con fecha** (`YYYY-MM-DD-…`, regla del usuario): solo para documentos nuevos en `docs/`. El código, las pruebas, la configuración y los scripts usan nombres normales.
+- **Rutas y comandos.** Todo se corre desde la raíz del repo:
+  - pruebas: `coach/.venv/bin/pytest coach/tests`;
+  - app: `cd coach && PYTHONPATH=src .venv/bin/python -m coach`; scripts: `cd coach && PYTHONPATH=src .venv/bin/python scripts/<x>.py`;
+  - las rutas relativas dentro de `config.toml` se resuelven **relativas a la carpeta de `config.toml`** (`coach/`).
+- **Registro de decisiones.** La Tarea 1 crea `docs/2026-12-03-decisiones-coach.md` con las secciones "Rendimiento", "Umbrales del detector", "Rulings de la implementación", "Integración" y "Aceptación". Las demás tareas solo agregan contenido ahí. Como `docs/` es compartido, el PR avisa al compañero.
+- **Datos reales.** Las pruebas de cada tarea usan datos **sintéticos** y no esperan a las grabaciones. Lo que necesita grabaciones reales se hace cuando existan (Tarea 5): el ajuste del detector (Tarea 7, Steps 3–4) y el piso de ruido real (Tarea 8). "Replay con 0 diferencias" (C5) significa:
+  - `replay detector` sobre `tests/fixtures/tuning/` y `holdout/`, en cuanto existan;
+  - `replay throws` sobre `tests/fixtures/session_synthetic/`, que crea la Tarea 13, y sobre sesiones reales cuando las haya.
+- **Dependencia de `scoring/`.** Su app escribe `darts.jsonl` solo desde su Tarea 6, y sus dardos se emparejan solo con su detección automática (spec §14). Hasta entonces se prueba con `fake_darts.py`. Si el día 3 `scoring/` no tiene detección automática, la Tarea 14 se completa con `fake_darts.py`, el criterio 8 queda "no medido" en el registro de decisiones y la demo usa marcas `G`.
 
 ## Global Constraints
 
 - Dependencias exactas en `coach/requirements.txt` (verificadas en PyPI el 2026-12-03, wheel macOS arm64 + cp312): `mediapipe==1.2.3`, `numpy==2.5.4`, `opencv-contrib-python==5.0.0.93`, `pygame-ce==2.5.8`, `pytest==9.2.0`. Ninguna otra. No instalar `opencv-python` ni `pygame`.
 - MediaPipe solo por Tasks API (`mediapipe.tasks.python.vision.PoseLandmarker`), delegado CPU, `RunningMode.VIDEO`, `num_poses=1`, modelo `.task` local en `coach/models/`. Prohibido `mp.solutions`.
-- Timestamps hacia MediaPipe: `time.monotonic_ns()//1_000_000`, estrictamente crecientes. `t_wall_ms = time.time_ns()//1_000_000` solo para emparejar con `scoring/`.
+- Timestamps hacia MediaPipe: `time.monotonic_ns()//1_000_000`, estrictamente crecientes. El mismo reloj monotónico se usa para emparejar con `detected_t_mono_ms` de `scoring/` (misma Mac).
 - Ninguna escritura de log por frame; `recording.jsonl` en bloques de ~1 s. Dibujar la retro **antes** de escribir su log.
 - Toda línea JSONL: `schema_version`, `session_id`, `ts` (ISO), `t_mono_ms`, `event`. Serializar con `allow_nan=False` tras convertir `NaN`/`inf` a `null`.
 - Texto visible: sin la palabra "error"; sugerencias empiezan por "Prueba:"; frases exactas de la spec §10.
@@ -26,11 +77,11 @@
 - Umbrales del detector se ajustan **solo** con `tests/fixtures/tuning/`; los criterios se miden en `tests/fixtures/holdout/`.
 - Reglas externas: ningún umbral técnico inventado. Umbral de regla = `noise_floor_multiplier × piso`; sin piso medido la regla no se evalúa. Solo R1 y R2 `active`; R3 `disputed` (se registra, nunca se muestra). La regla nunca se impone sobre los mejores tiros (spec §10).
 - Sin modelos adicionales ni LLMs; sin análisis de videos de profesionales.
-- Objetivo de la demo: `bull` fijo.
+- Objetivo de la demo: partida de 501 de `scoring/`, el coach mide contra `T20` (valor por defecto de `target`).
 
 ## Review Focus
 
-1. **`scoring/` apagado o `impacts.jsonl` inexistente / línea a medio escribir:** el coach sigue funcionando sin mini-diana y con referencia por marcas o tiro típico. Test en Tarea 9.
+1. **`scoring/` apagado, `current_session.json` o `darts.jsonl` inexistente, sesión nueva a mitad de partida, línea a medio escribir:** el coach sigue funcionando sin mini-diana y con referencia por marcas o tiro típico. Test en Tarea 9.
 2. **MAD = 0 y piso = 0 (pocos tiros idénticos o piso sin medir):** nunca "consistente". Test en Tarea 11.
 3. **Cámara desconectada a mitad de partida:** estado `camera_lost`, reconexión, sin congelar pygame. Test en Tarea 3.
 4. **Hilo escritor falla (disco lleno, permiso):** se ve en terminal y en `health()`, la app no se cae. Test en Tarea 2.
@@ -70,7 +121,7 @@ coach/src/coach/
 
 ```python
 @dataclass(frozen=True)
-class FrameSample: t_capture_ms: int; t_wall_ms: int; width: int; height: int; landmarks: np.ndarray  # (33,5) x,y,z,vis,presence crudos
+class FrameSample: t_capture_ms: int; width: int; height: int; landmarks: np.ndarray  # (33,5) x,y,z,vis,presence crudos
 @dataclass(frozen=True)
 class ThrowWindow: frames: tuple[FrameSample, ...]; peak_index: int; trigger: Literal["auto", "manual"]
 @dataclass(frozen=True)
@@ -78,7 +129,8 @@ class Phases: aim_end: int; backswing_end: int; release: int; follow_end: int
 @dataclass(frozen=True)
 class PoseKey: aim: np.ndarray; backswing: np.ndarray; release: np.ndarray  # (3,2) hombro,codo,muñeca; hombro=(0,0), escala=brazo superior
 @dataclass(frozen=True)
-class Impact: impact_id: str; t_wall_ms: int; x_mm: float | None; y_mm: float | None; segment: str; score: int; confidence: float
+class Impact: throw_id: str; player: str; detected_t_mono_ms: int; board_x_mm: float | None; board_y_mm: float | None
+              position_source: Literal["detected", "clicked", "segment_center", "none"]; sector: str; points: int; confidence: float | None
 @dataclass(frozen=True)
 class ThrowRecord: throw_id: str; player_id: str; metrics: dict[str, float]; pose_key: PoseKey; impact: Impact | None; marked_good: bool
 @dataclass(frozen=True)
@@ -97,27 +149,51 @@ class Feedback: kind: Literal["no_eval", "collecting", "insufficient", "consiste
                 target_pose: Literal["reference", "own_aim"] | None; z: dict[str, float | None]
                 mode: Literal["general", "hybrid"] | None; case: str | None; rule_id: str | None
                 rules_evaluated: tuple[RuleResult, ...]; conflict: bool; conflict_rules: tuple[str, ...]
+class RuleSet(NamedTuple): version: int; hash: str; rules: tuple[Rule, ...]
+class ThrowResult(NamedTuple): phases: Phases | None; gate: tuple[bool, str | None]; metrics: dict[str, float] | None
+                               pose_key: PoseKey | None; reference: Reference; feedback: Feedback
 ```
+
+**Definiciones geométricas** (en píxeles, tras `to_pixels`):
+- **Brazo superior:** hombro→codo. **Antebrazo:** codo→muñeca.
+- **Tronco:** del punto medio de los hombros al punto medio de las caderas. **Longitud de cada segmento:** su mediana en la ventana.
+- **`smoothed`:** arreglo `(T, 33, 2)` con todos los landmarks en píxeles, suavizados con One Euro reiniciado por ventana.
+- **Fases (`find_phases`):**
+  - `release` = `peak_index`, el pico de velocidad de la muñeca en antebrazos/s;
+  - `backswing_end` = el mínimo del ángulo del codo en `[release − elbow_min_lookback_s, release]`;
+  - `aim_end` = el último frame antes de `backswing_end` con velocidad de muñeca < `aim_wrist_speed_max`;
+  - `follow_end` = el máximo del ángulo del codo en `[release, fin]`;
+  - si alguna no existe, devuelve `None`, lo que lleva a `no_eval` con el motivo "no reconocí las fases del lanzamiento".
+- **`throw_duration_ms`** = `t(follow_end) − t(aim_end)`.
+- **Disparo manual** (Espacio en `t_press`): ventana = `[t_press − 1.5 s, t_press]`. `peak_index` = argmax de la velocidad de muñeca en la ventana; en la Tarea 4, antes de existir `kinematics`, es el último frame. `t_release_ms` = `t_capture_ms` del frame del pico.
+- **Disparo automático:** ventana = `[pico − window_before_s, pico + window_after_s]`. El detector la entrega `post_peak_s` después del pico; el presupuesto de latencia restante (≤ 0,5 s) es para métricas, decisión y render (criterio 5).
 
 ---
 
-### Task 0 (usuario): Subir los documentos y preparar `.gitignore`
+### Task 0 (usuario): Subir los documentos — hecho
 
-**Files:** Modify `.gitignore` (añadir `shared/`).
-
-- [ ] **Step 1:** El agente añade la línea `shared/` a `.gitignore` (mostrando el diff antes, regla del CLAUDE.md).
-- [ ] **Step 2 (usuario):** Ritual A → B (`docs-diseno`) → C con `git add` de `.gitignore`, `docs/research.md`, `docs/2026-12-03-contrato-coach-scoring.md`, `docs/superpowers/specs/2026-12-03-ai-darts-coach-design.md`, `docs/superpowers/plans/2026-12-03-ai-darts-coach-mvp.md`. PR; el compañero revisa **el contrato** y lo aprueba antes de mergear.
+- [x] PR 5 (`docs-diseno`) mergeado; el compañero publicó `docs/2026-12-03-formato-eventos-dardos.md` (PR 6), adoptado como contrato. La línea `shared/` de `.gitignore` quedó sin uso (inofensiva).
 
 ### Task 1: Entorno y configuración
 
-**Files:** Create `coach/requirements.txt`, `coach/config.toml`, `coach/rules.toml` (solo `rules_version = 1` y lista vacía; se llena en la Tarea 10), `coach/src/coach/__init__.py`, `coach/src/coach/config.py`, `coach/pyproject.toml` (solo `[tool.pytest.ini_options] pythonpath=["src"]`), `coach/tests/test_config.py`.
+**Files:** Create `docs/2026-12-03-decisiones-coach.md` (plantilla con las 5 secciones de "Cómo ejecutar este plan"), `coach/requirements.txt`, `coach/config.toml`, `coach/rules.toml` (solo `rules_version = 1` y lista vacía; se llena en la Tarea 10), `coach/src/coach/__init__.py`, `coach/src/coach/config.py`, `coach/pyproject.toml` (solo `[tool.pytest.ini_options] pythonpath=["src"]`), `coach/tests/test_config.py`.
 
 **Interfaces — Produces:** `load_config(path: Path) -> dict`, `config_hash(cfg: dict) -> str` (sha256 de `json.dumps(cfg, sort_keys=True)`, primeros 12 hex), `snapshot_config(src: Path, session_dir: Path, name: str) -> Path` (copia byte a byte a `session_dir/name`).
 
-`config.toml` incluye las secciones `[camera]`, `[pose]` (`model`, `min_visibility=0.5`), `[detector]`, `[metrics]` (`noise_floor_multiplier=2.0`, `z_threshold=2.0`), `[reference]` (`top_fraction=0.30`, `min_impacts=5`, `min_marked=3`, `min_history=3`), `[impacts]` (`path="../shared/impacts.jsonl"`, `poll_ms=100`, `match_min_ms=100`, `match_max_ms=2500`), `[display]`, `[arm]` (`side="right"`).
+`config.toml` incluye estas secciones. Los valores de cámara, búfer, detector, suavizado y calidad son **iniciales del implementador** (no técnicos ni de la evidencia). Se ajustan solo con `tests/fixtures/tuning/` y cada cambio se anota en el registro de decisiones.
+- `[camera]`: `index=0`, `width=1280`, `height=720`, `lost_after_failed_reads=30`, `reopen_interval_s=1.0`.
+- `[buffer]`: `seconds=3.0`.
+- `[detector]`: `aim_still_s=0.3`, `aim_wrist_speed_max=0.5`, `throw_wrist_speed_min=3.0` (los dos en antebrazos/s), `elbow_min_lookback_s=1.0`, `post_peak_s=0.5`, `refractory_s=1.0`, `window_before_s=1.0`, `window_after_s=0.5`, `manual_window_s=1.5`.
+- `[smoothing]`: `min_cutoff=1.0`, `beta=0.05`.
+- `[quality]`: `min_visibility=0.5`, `min_frame_fraction=0.9`.
+- `[pose]`: `model="models/pose_landmarker_full.task"`.
+- `[diagnostics]`: `summary_interval_s=5.0`.
+- `[metrics]` (`noise_floor_multiplier=2.0`, `z_threshold=2.0`), `[reference]` (`top_fraction=0.30`, `min_impacts=5`, `min_marked=3`, `min_history=3`), `[impacts]` (`pointer_path="../scoring/logs/current_session.json"`, `poll_ms=100`, `pointer_poll_ms=1000`, `match_min_ms=100`, `match_max_ms=2500`, `usable_position_sources=["detected","clicked"]`), `[session]` (`target="T20"`), `[display]` (`font_px=96`, `small_font_px=40`; el resto lo elige el implementador), `[arm]` (`side="right"`).
+
+`calibration.local.toml` (lo escribe la calibración `C`, Tarea 12): `[panel]` con `display_index`, `x`, `y` y `scale`.
 
 - [ ] **Step 1 (usuario):** `python3.12 -m venv coach/.venv`, `coach/.venv/bin/pip install -r coach/requirements.txt`, descargar `pose_landmarker_full.task` y `pose_landmarker_lite.task` a `coach/models/` (URLs `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_{full,lite}/float16/latest/pose_landmarker_{full,lite}.task`).
-- [ ] **Step 2:** Tests: `test_hash_stable_across_key_order`, `test_hash_changes_with_value`, `test_snapshot_is_byte_identical`.
+- [ ] **Step 2:** Tests: `test_hash_stable_across_key_order`, `test_hash_changes_with_value`, `test_snapshot_is_byte_identical`, `test_relative_paths_resolve_against_config_dir`.
 - [ ] **Step 3:** Ejecutar `coach/.venv/bin/pytest coach/tests/test_config.py -v` → FAIL. Implementar. → PASS.
 - [ ] **Step 4 (usuario):** commit `coach: entorno y config`.
 
@@ -140,13 +216,14 @@ class Feedback: kind: Literal["no_eval", "collecting", "insufficient", "consiste
 **Files:** Create `coach/src/coach/capture.py`, `coach/src/coach/pose.py`, `coach/scripts/camera_probe.py`, `coach/scripts/bench_pose.py`, `coach/tests/test_capture.py`, `coach/tests/test_pose.py`.
 
 **Interfaces — Produces:**
-- `class Capture(index: int, width: int, height: int)` con `.start()`, `.latest() -> tuple[np.ndarray, int, int] | None` (frame, `t_capture_ms`, `t_wall_ms`; consume el buzón), `.alive() -> bool`, `.stop()`. Si `read()` falla 30 veces seguidas, libera y reintenta abrir cada 1 s.
+- `class Capture(index: int, width: int, height: int)` con `.start()`, `.latest() -> tuple[np.ndarray, int] | None` (frame, `t_capture_ms`; consume el buzón), `.alive() -> bool`, `.stop()`. Si `read()` falla 30 veces seguidas, libera y reintenta abrir cada 1 s.
 - `class PoseEstimator(model_path: Path)` con `.detect(frame_bgr, t_ms: int) -> np.ndarray | None` (33×5). Si `t_ms <= último`, usa `último+1`.
 
 - [ ] **Step 1:** Tests con un `VideoCapture` falso inyectado: `test_mailbox_keeps_only_latest`, `test_camera_lost_then_recovers` (el falso falla 30 lecturas y luego vuelve: `alive()` pasa a False y luego a True, sin excepción), `test_pose_timestamps_strictly_increasing` (llamar con t repetidos; no lanza). El test de pose real se marca `@pytest.mark.skipif` si falta el modelo.
 - [ ] **Step 2:** FAIL → implementar → PASS.
 - [ ] **Step 3:** `camera_probe.py` imprime resolución y fps reales del iPhone; `bench_pose.py` mide fps y latencia p50/p95 de `full` y `lite` 30 s.
 - [ ] **Step 4 (usuario):** Con internet desconectado (Wi-Fi y Bluetooth encendidos): correr `bench_pose.py` y en otra terminal `lsof -i -P -p <pid>` durante 2 min. Esperado: ninguna línea de red. Anotar fps en `docs/2026-12-03-decisiones-coach.md`.
+- [ ] **Step 5 (usuario, temprano por riesgo):** Conectar **los dos iPhones a la vez** por Continuity Camera (el iPhone 15 de `coach/` y el iPhone 13 Pro Max de `scoring/`) y abrir ambos con `camera_probe.py --index N` en dos terminales. Esperado: los dos dan imagen al mismo tiempo. Si macOS solo permite uno, anotarlo en el registro de decisiones y avisar al compañero **el mismo día**: cambia el plan de la demo (spec §15).
 - [ ] **Step 5 (usuario):** commit `coach: captura y pose`.
 
 ### Task 4: Esqueleto de punta a punta (Espacio → retro fija → log)
@@ -158,9 +235,12 @@ Objetivo del día 1 por la mañana: jugar ya, aunque la retro sea mínima.
 **Interfaces — Produces:**
 - `class RingBuffer(seconds: float)` con `.push(s: FrameSample)`, `.window(t_center_ms: int, before_ms: int, after_ms: int) -> tuple[FrameSample, ...]`.
 - `class Display(cfg: dict, calibration_path: Path)` con `.show_state(state: str, header: str)`, `.show_feedback(fb: Feedback, current: PoseKey | None, ref: Reference | None, impact: Impact | None)`, `.add_impact(impact: Impact | None)`, `.poll_keys() -> list[str]`. Abre fullscreen en la pantalla 2 si existe (`pygame.display.get_num_displays()`), si no ventana en la 1 y emite `display_fallback`.
-- `app.run(cfg_path: Path)`: bucle principal. En este task, `Espacio` toma la ventana [−1,0 s, +0,5 s] del búfer, muestra "Lanzamiento n registrado" y emite `throw` en `throws.jsonl` con frames crudos, `trigger="manual"`, `t_wall_release_ms` y `release_to_display_ms`. Comprueba `session.health()` cada 1 s.
+- `app.run(cfg_path: Path)`: bucle principal. En este task, `Espacio` toma la ventana manual (definición en "Tipos compartidos") del búfer, muestra "Lanzamiento n registrado" y emite `throw` en `throws.jsonl` con frames crudos, `trigger="manual"`, `t_release_ms` (monotónico) y `release_to_display_ms`.
+  - Comprueba `session.health()` cada 1 s.
+  - Cada `summary_interval_s` emite `perf_summary` en diagnostics, con `fps`, `pose_latency_ms_p50`, `pose_latency_ms_p95`, `low_confidence_pct` y `impacts_reader` (`"off"` hasta la Tarea 9).
+  - Emite `camera_lost` y `camera_recovered` cuando cambia `capture.alive()`, y muestra el estado `camera_lost`.
 
-- [ ] **Step 1:** Tests: `test_window_bounds` del búfer; `test_app_smoke` con captura y pose falsas y `SDL_VIDEODRIVER=dummy`: inyectar la tecla Espacio y comprobar una línea `throw` válida en `throws.jsonl`, con el render antes del log (el display falso registra el orden de llamadas).
+- [ ] **Step 1:** Tests: `test_window_bounds` del búfer; `test_app_smoke` con captura y pose falsas y `SDL_VIDEODRIVER=dummy`: inyectar la tecla Espacio y comprobar una línea `throw` válida en `throws.jsonl`, con el render antes del log (el display falso registra el orden de llamadas); `test_perf_summary_emitted` (reloj falso que avanza 5 s → una línea `perf_summary` con los 5 campos); `test_camera_lost_event_emitted`.
 - [ ] **Step 2:** FAIL → implementar → PASS.
 - [ ] **Step 3 (usuario):** `cd coach && .venv/bin/python -m coach`, lanzar 3 dardos con Espacio y revisar `logs/<sesión>/throws.jsonl` y `diagnostics.jsonl`.
 - [ ] **Step 4 (usuario):** commit `coach: esqueleto de punta a punta`.
@@ -174,8 +254,8 @@ Objetivo del día 1 por la mañana: jugar ya, aunque la retro sea mínima.
 - [ ] **Step 1:** Tests: `test_blocks_not_per_frame` (60 frames a 30 fps → 2 líneas `frames`), `test_roundtrip_load`.
 - [ ] **Step 2:** FAIL → implementar → PASS.
 - [ ] **Step 3 (usuario):** Grabar con `R`/`L` y copiar a fixtures **antes de mirarlas**:
-  - `tests/fixtures/tuning/`: 20 lanzamientos por jugador + 5 min sin lanzar.
-  - `tests/fixtures/holdout/`: otra toma, 10 lanzamientos por jugador + 3 min sin lanzar.
+  - `tests/fixtures/tuning/`: `throws_jugador_1.jsonl`, `throws_jugador_2.jsonl` (20 lanzamientos cada uno, con marcas `L`) e `idle.jsonl` (5 min sin lanzar).
+  - `tests/fixtures/holdout/`: otra toma, mismos nombres (10 lanzamientos cada uno) e `idle.jsonl` (3 min sin lanzar).
   - `tests/fixtures/noise/`: 10 s con el brazo quieto.
 
   Los fixtures llevan alias (`jugador_1`, `jugador_2`) y nunca video.
@@ -194,7 +274,7 @@ Objetivo del día 1 por la mañana: jugar ya, aunque la retro sea mínima.
 
 **Files:** Create `coach/src/coach/detector.py`, `coach/src/coach/replay.py` (subcomando `detector`), `coach/tests/test_detector.py`.
 
-**Interfaces — Produces:** `class Detector(cfg: dict, side: str)` con `.update(s: FrameSample) -> int | None` (devuelve `t_capture_ms` del pico al pasar a ENFRIAMIENTO), `.manual(t_ms: int) -> int | None` (respeta el refractario), `.state: str`. Estados y transiciones exactas de la spec §7. `python -m coach.replay detector <recording.jsonl>` imprime detectados, marcas, aciertos (pico a ≤ 300 ms de una marca), falsos positivos.
+**Interfaces — Produces:** `class Detector(cfg: dict, side: str)` con `.update(s: FrameSample) -> int | None` (devuelve `t_capture_ms` del pico al pasar a ENFRIAMIENTO), `.manual(t_ms: int) -> int | None` (respeta el refractario), `.state: str`. Estados y transiciones exactas de la spec §7. Cada cambio de estado emite `detector_state` (`from`, `to`, `t_capture_ms`) en diagnostics; la app hace la emisión y el detector solo expone el cambio. `python -m coach.replay detector <recording.jsonl>` imprime detectados, marcas, aciertos (pico a ≤ 300 ms de una marca) y falsos positivos. En `idle.jsonl` todo detectado es falso positivo (criterio 4); en `throws_*.jsonl`, aciertos / marcas (criterio 3). Test extra: `test_state_changes_reported`.
 
 - [ ] **Step 1:** Tests sintéticos: `test_single_throw_detected_once`, `test_double_peak_counts_once` (dos picos a 400 ms), `test_refractory_blocks_manual_after_auto`, `test_no_throw_when_only_walking` (muñeca bajo el codo).
 - [ ] **Step 2:** FAIL → implementar → PASS.
@@ -216,25 +296,31 @@ Objetivo del día 1 por la mañana: jugar ya, aunque la retro sea mínima.
 - [ ] **Step 1:** Tests: `test_phases_order` (aim_end < backswing_end < release < follow_end), `test_quality_gate_reports_worst_joint` (codo con vis 0.2 en 30 % de frames → `"no veo tu codo"`), `test_metrics_scale_invariant` (escalar todos los puntos ×2 → mismas métricas normalizadas), `test_elbow_drop_positive_when_elbow_goes_down` (codo baja 0,1 brazos → `elbow_drop ≈ 0.1`; sube → negativo), `test_pose_key_shoulder_at_origin_and_unit_upper_arm`.
 - [ ] **Step 2:** FAIL → implementar → PASS → commit (usuario) `coach: fases, métricas y pose clave`.
 
-### Task 9: Impactos de `scoring/` (contrato)
+### Task 9: Dardos de `scoring/` (formato de eventos)
 
-**Files:** Create `coach/src/coach/impacts.py`, `coach/scripts/fake_impacts.py`, `coach/tests/test_impacts.py`.
+**Files:** Create `coach/src/coach/impacts.py`, `coach/scripts/fake_darts.py`, `coach/tests/test_impacts.py`.
+
+Lee **`docs/2026-12-03-formato-eventos-dardos.md`** antes de empezar; es el contrato. Spec §14.
 
 **Interfaces — Produces:**
-- `class ImpactReader(path: Path)` con `.poll() -> tuple[list[Impact], list[str]]` (impactos nuevos, motivos de líneas rechazadas). Guarda el offset; no consume una línea sin `\n` final.
-- `match_impact(t_wall_release_ms: int, pending: list[Impact], used: set[str], min_ms: int, max_ms: int) -> Impact | None`.
+- `class DartFeed(pointer_path: Path)` con `.poll() -> tuple[list[Impact], list[str], list[str]]` (dardos nuevos de `dart_scored`, `throw_id` deshechos por `dart_undone`, motivos de líneas rechazadas). Relee el puntero `current_session.json` cada `pointer_poll_ms`; si cambia `session_id`, abre el nuevo `darts_path` desde el byte 0 y emite `scoring_session_changed`. Guarda el offset; no consume una línea sin `\n` final; ignora `event` desconocidos; rechaza JSON inválido o `schema_version != 1`.
+- `match_impact(t_release_ms: int, pending: list[Impact], used: set[str], min_ms: int, max_ms: int) -> Impact | None` (compara con `detected_t_mono_ms`).
+- `usable_for_reference(impact: Impact, sources: list[str]) -> bool` (`position_source` en la lista de config).
 - `distance_to_target(impact: Impact, target: Literal["bull","T20","T19"]) -> float | None` (bull = (0,0); triple = radio 103 mm y ángulo `90° − 18°·i`, con `i` el índice del número en `SEGMENTS = [20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5]` (sentido horario desde arriba, vista de frente). T20 → (0, 103); T19 → ángulo −108°).
-- `fake_impacts.py <path>`: teclas `b`, `t`, `m` escriben un impacto en bull, T20 o fuera, con `t_wall_ms` actual.
+- `fake_darts.py <dir>`: escribe `<dir>/current_session.json` (atómico: temporal + `os.replace`) y `<dir>/<sesión>/darts.jsonl` con líneas `dart_scored` del formato exacto (campos comunes incluidos, `position_source="detected"`, `detected_t_mono_ms = time.monotonic_ns()//1_000_000`). Teclas: `t` T20 cerca del centro, `s` S20 lejos, `m` fuera (`none`), `u` `dart_undone` del último, `n` sesión nueva.
 
-- [ ] **Step 1:** Tests:
-  - `test_missing_file_returns_empty` (sin excepción).
+- [ ] **Step 1:** Tests (con archivos en `tmp_path` escritos según el formato):
+  - `test_missing_pointer_returns_empty` (sin excepción) y `test_pointer_without_darts_file_returns_empty`.
   - `test_partial_line_waits_for_newline`.
-  - `test_invalid_json_rejected_and_reported`.
-  - `test_wrong_schema_version_rejected`.
-  - `test_first_unused_in_window_wins` y `test_impact_used_only_once` (dos lanzamientos seguidos, impacto tardío del primero no se asigna al segundo si cae fuera de la ventana del segundo).
+  - `test_invalid_json_rejected_and_reported` y `test_wrong_schema_version_rejected`.
+  - `test_unknown_event_ignored` (`game_started`, `turn_ended`, `game_won` no producen dardos).
+  - `test_session_change_reopens_from_start`.
+  - `test_dart_undone_reported`.
+  - `test_first_unused_in_window_wins` y `test_impact_used_only_once` (dos lanzamientos seguidos; un dardo tardío del primero no se asigna al segundo si cae fuera de la ventana del segundo).
+  - `test_segment_center_not_usable_for_reference`.
   - `test_distance_bull_zero` y `test_t20_center_distance_zero`.
 - [ ] **Step 2:** FAIL → implementar → PASS.
-- [ ] **Step 3:** Conectar en `app.py`: sondeo cada `poll_ms`; al llegar el impacto del último lanzamiento, `display.add_impact(...)` y emitir `throw_impact` en `throws.jsonl` (con `throw_id`); impactos fuera de ventana → `impact_unmatched` en diagnostics. Commit (usuario) `coach: lectura de impactos según contrato`.
+- [ ] **Step 3:** Conectar en `app.py`: sondeo cada `poll_ms`; al emparejarse el dardo del último lanzamiento, `display.add_impact(...)` (si es usable) y emitir `throw_impact` en `throws.jsonl` con el `throw_id` de coach y el de scoring. `dart_undone` de un dardo emparejado → `throw_impact` con `null`, sin redibujar el panel. Dardos fuera de ventana → `impact_unmatched`; `player` distinto del elegido → `player_mismatch` (ambos en diagnostics). Commit (usuario) `coach: lectura de dardos de scoring`.
 
 ### Task 10: Reglas técnicas externas (`rules.toml`)
 
@@ -245,7 +331,16 @@ Objetivo del día 1 por la mañana: jugar ya, aunque la retro sea mínima.
 - `load_rules(path: Path) -> RuleSet`: valida con `tomllib`. Lanza `ValueError` con el id y el campo si a una regla le falta `id`, `metric`, `status`, `observation`, `suggestion`, `joint`, `evidence_summary` o al menos una fuente con `type`, `title` y `url`, o si `metric` no es una de las 6 de la spec §8.
 - `evaluate_rules(metrics: dict[str, float], rules: RuleSet, noise_floor: dict[str, float], multiplier: float) -> tuple[RuleResult, ...]`: una entrada por regla, en el orden del archivo. `threshold = multiplier × noise_floor[metric]`. Si no hay piso o vale 0 → `evaluated=False, fired=False`. `disputed` se evalúa y registra pero nunca `fired=True`. Dirección: se activa si `value > threshold`.
 
-Contenido de `rules.toml`, copiado de la spec §9.1 y `research.md` §12.1: R1 (`elbow_drop`, `active`, joint `elbow`), R2 (`trunk_drift`, `active`, joint `shoulder`), R3 (`follow_through_angle_deg`, `disputed`). Textos literales de la spec §10.2. Fuentes con las URLs de `research.md` §12.5 (`type="coach"` para DPC, Bolo, Smith, Speedyhire; `type="science"` para Tran 2019 y Lohse 2010, como contraevidencia citada en `evidence_summary`).
+Contenido de `rules.toml`, copiado de la spec §9.1 y `research.md` §12.1: R1 (`elbow_drop`, `active`, joint `elbow`), R2 (`trunk_drift`, `active`, joint `shoulder`), R3 (`follow_through_angle_deg`, `disputed`). Textos literales de la spec §10.2. Fuentes:
+- `sources` lista **solo las que respaldan la regla**, con sus URLs de `research.md` §12.5 y `type="coach"`:
+  - R1: [B] DPC, [D] Bolo, [A] Smith;
+  - R2: [C] Speedyhire, [D] Bolo;
+  - R3: [C] Speedyhire, más [A] Smith como postura contraria (por eso es `disputed`).
+- La **contraevidencia científica** va solo como texto dentro de `evidence_summary`, con su DOI:
+  - R1: Tran et al. 2019, https://doi.org/10.1371/journal.pone.0223837 (`research.md` §11);
+  - R2: Lohse et al. 2010, https://doi.org/10.1016/j.humov.2010.05.001 (§12.5).
+
+  Nunca va en `sources`, para que no parezca respaldo.
 
 - [ ] **Step 1:** Tests:
   - `test_repo_rules_file_loads` (R1–R3, `version == 1`).
@@ -262,8 +357,12 @@ Contenido de `rules.toml`, copiado de la spec §9.1 y `research.md` §12.1: R1 (
 **Files:** Create `coach/src/coach/reference.py`, `coach/src/coach/feedback.py`, `coach/tests/test_reference.py`, `coach/tests/test_feedback.py`.
 
 **Interfaces — Produces:**
-- `select_reference(history: list[ThrowRecord], target: str, noise_floor: dict[str, float], cfg) -> Reference`, siguiendo el orden exacto de la spec §9.2 (impactos ≥ 5 → 30 % más cercano, mínimo 5; marcas ≥ 3; típico; < 3 válidos → `kind="none"`). `label` exactos: `"tus mejores tiros"`, `"tus tiros marcados como buenos"`, `"tu tiro típico"`. `scale[m] = max(1.4826*MAD, noise_floor.get(m, 0.0))`. `pose_key` = mediana por coordenada.
-- `make_feedback(metrics: dict | None, gate: tuple[bool, str|None], ref: Reference, ref_metrics: list[dict[str, float]], rule_results: tuple[RuleResult, ...], rules: RuleSet, noise_floor: dict, cfg) -> Feedback`, con el orden de decisión **exacto** de la spec §10.2 (modo general / modo híbrido, tabla E × P, `corrective` coincidente o no) y la tabla `MESSAGES[(metric, "mayor"|"menor")] = (observación, sugerencia)` copiada **literalmente** de la spec §10.3. Conflicto: para la regla activada, re-evaluar con `evaluate_rules` cada dict de `ref_metrics`; conflicto si se activa en más de la mitad. Etiquetas literales de la spec §10.2. En `experiment`, sustituir el prefijo `"Prueba:"` por `"Experimento opcional:"`. `target_pose="own_aim"` para `rule` y `experiment`; `"reference"` para `deviation`, `consistent` híbrido y `corrective`; `None` sin figura. `joint="shoulder"` para `trunk_drift`, `"elbow"` para el resto. `z[m] = None` si `scale[m] == 0`. Una métrica solo cuenta como desviación si `|z| > z_threshold` **y** `|valor − mediana| > noise_floor_multiplier × piso` (C3 de `coach/AGENTS.md`).
+- `select_reference(history: list[ThrowRecord], target: str, noise_floor: dict[str, float], cfg) -> Reference`, siguiendo el orden exacto de la spec §9.2 (impactos ≥ 5 → 30 % más cercano, mínimo 5; solo cuentan impactos con `usable_for_reference` o `position_source="none"`, que cuenta como el más lejano (spec §14); marcas ≥ 3; típico; < 3 válidos → `kind="none"`). `label` exactos: `"tus mejores tiros"`, `"tus tiros marcados como buenos"`, `"tu tiro típico"`. `scale[m] = max(1.4826*MAD, noise_floor.get(m, 0.0))`. `pose_key` = mediana por coordenada.
+- `make_feedback(metrics: dict | None, gate: tuple[bool, str|None], ref: Reference, ref_metrics: list[dict[str, float]], rule_results: tuple[RuleResult, ...], rules: RuleSet, noise_floor: dict, cfg) -> Feedback`, con el orden de decisión **exacto** de la spec §10.2 (modo general / modo híbrido, tabla E × P, `corrective` coincidente o no) y la tabla `MESSAGES[(metric, "mayor"|"menor")] = (observación, sugerencia)` copiada **literalmente** de la spec §10.3. Conflicto: para la regla activada, re-evaluar con `evaluate_rules` cada dict de `ref_metrics`; conflicto si se activa en más de la mitad. Etiquetas literales de la spec §10.2. En `experiment`, sustituir el prefijo `"Prueba:"` por `"Experimento opcional:"`. `target_pose="own_aim"` para `rule` y `experiment`; `"reference"` para `deviation`, `consistent` híbrido y `corrective`; `None` sin figura. `joint="shoulder"` para `trunk_drift`, `"elbow"` para el resto.
+  - `elbow_drop` **no participa** en la evaluación personal P (solo en R1): no tiene frases en `MESSAGES`.
+  - **`corrective` coincidente** = `Rule.joint == joint(métrica personal)`, la desviación personal es en dirección `"mayor"` y la regla no está en conflicto.
+  - Los textos de estado (`no_eval`, `collecting`, `insufficient` y los de la spec §11 como "Grabando base 7/20" o "La cámara se movió: graba la base otra vez") viven en `STATE_TEXTS` en `feedback.py`, copiados literalmente de la spec.
+  - `z[m] = None` si `scale[m] == 0`. Una métrica solo cuenta como desviación si `|z| > z_threshold` **y** `|valor − mediana| > noise_floor_multiplier × piso` (C3 de `coach/AGENTS.md`).
 
 - [ ] **Step 1:** Tests:
   - `test_reference_prefers_impacts` (10 tiros con impacto → `kind="impacts"`, 5 ids, los más cercanos).
@@ -294,11 +393,13 @@ Contenido de `rules.toml`, copiado de la spec §9.1 y `research.md` §12.1: R1 (
 **Interfaces — Produces:**
 - `evaluate(window: ThrowWindow, history: list[ThrowRecord], target: str, noise_floor: dict, rules: RuleSet, cfg: dict) -> ThrowResult`, con `ThrowResult` un `NamedTuple(phases, gate, metrics, pose_key, reference, feedback)`; función pura, sin I/O. `app.py` emite el `throw` con todos los campos de decisión de la spec §12.
 - `Display.show_feedback` dibuja: brazo actual (blanco) y movimiento recomendado (verde, grueso) según `feedback.target_pose` (`"reference"` → `reference.pose_key` en el instante de la spec §11; `"own_aim"` → `current.aim`), flecha amarilla en `feedback.joint` (sin flecha si `consistent`), mini-diana con puntos de `reference.impacts` y espacio para la cruz del impacto, etiqueta de origen (`feedback.label`), observación y sugerencia, cabecera `JUGADOR n · objetivo · tiro k`. Estados de la spec §11. Calibración con `C` en `calibration.local.toml`.
-- Bases: `B` graba 15–20 tiros a `coach/baselines/<player_id>.jsonl` (cada uno un `ThrowRecord` + resumen de montaje); al cambiar de jugador compara longitudes ±15 % → `setup_mismatch`.
+- Bases: `B` graba 15–20 tiros a `coach/baselines/<player_id>.jsonl`. Cada tiro es un `ThrowRecord`, y el archivo lleva una primera línea `setup` con `width`, `height`, `upper_arm_px` y `trunk_px` (medianas). Al cambiar de jugador se comparan esas longitudes con ±15 % → `setup_mismatch`.
+- El piso de ruido se mide con `scripts/noise_floor.py` (Tarea 8), no con una tecla. La app lo lee de `coach/baselines/noise_floor.json` al arrancar. Si no existe, emite `noise_floor_missing` y las reglas no se evalúan. Es por montaje: se vuelve a medir en el salón.
+- `G` marca como bueno el último tiro evaluado **del jugador actual**. Si ese jugador todavía no tiene tiros, no hace nada.
 
 - [ ] **Step 1:** Tests: `test_evaluate_is_pure` (misma entrada dos veces → resultados iguales), `test_rule_feedback_draws_own_aim_pose` (display dummy registra la pose verde = `current.aim`), `test_panel_static_between_throws` (con display dummy, tras `show_feedback` sin nuevo lanzamiento no se vuelve a dibujar salvo `add_impact` una vez), `test_setup_mismatch_detected`, `test_marked_good_updates_history`.
 - [ ] **Step 2:** FAIL → implementar → PASS.
-- [ ] **Step 3 (usuario):** Probar con proyector: `display_probe.py` y una sesión real con `fake_impacts.py` en otra terminal.
+- [ ] **Step 3 (usuario):** Probar con proyector: `display_probe.py` y una sesión real con `fake_darts.py` en otra terminal.
 - [ ] **Step 4 (usuario):** commit `coach: panel interactivo con comparación visual`.
 
 ### Task 13: Replay determinista de lanzamientos
@@ -307,14 +408,23 @@ Contenido de `rules.toml`, copiado de la spec §9.1 y `research.md` §12.1: R1 (
 
 **Interfaces — Produces:** `python -m coach.replay throws <session_dir>` usa `config.snapshot.toml` y `rules.snapshot.toml` de la sesión y la referencia guardada en cada registro (`reference` completo, incluidas las métricas de los tiros de referencia para el conflicto, + `noise_floor`) para recalcular con `evaluate`; imprime `idénticos N/N`. Tolerancia 1e-9 en métricas; `kind`, `case`, `rule_id`, `conflict` y texto idénticos.
 
-- [ ] **Step 1:** Tests: `test_replay_matches_live_session` (sesión sintética escrita por `app` con fakes → `N/N`), `test_replay_uses_snapshot_not_current_config` (cambiar `config.toml` **y** `rules.toml` tras la sesión → sigue `N/N`).
+- [ ] **Step 1:** Tests: `test_replay_matches_live_session` (sesión sintética escrita por `app` con fakes → `N/N`; esa sesión se guarda como fixture en `coach/tests/fixtures/session_synthetic/` y es la que usa C5), `test_replay_uses_snapshot_not_current_config` (cambiar `config.toml` **y** `rules.toml` tras la sesión → sigue `N/N`).
 - [ ] **Step 2:** FAIL → implementar → PASS → commit (usuario) `coach: replay determinista`.
 
 ### Task 14: Integración con `scoring/` y benchmark de dos cámaras (día 3, mañana)
 
-**Files:** Create `coach/scripts/acceptance.py` (lee una sesión y calcula los criterios 2, 5, 7, el % de emparejamiento del 8 y el 10: toda retro tiene `mode`, `case` y regla o referencia; ninguna `rule`/`experiment` sin fuentes); Modify `docs/2026-12-03-decisiones-coach.md`.
+**Files:** Create `coach/scripts/acceptance.py`, `coach/tests/test_acceptance.py`; Modify `docs/2026-12-03-decisiones-coach.md`.
 
-- [ ] **Step 1 (usuario + compañero):** En la laptop del proyector, los dos procesos con la misma ruta `shared/impacts.jsonl`. Seguir `docs/2026-12-03-contrato-coach-scoring.md` §6 (15 dardos).
+**Interfaces — Produces:** `summarize(session_dir: Path) -> dict` con estas claves:
+- `fps_p10` (criterio 2, de `perf_summary`);
+- `latency_p95_ms` (criterio 5);
+- `replay_identical` (criterio 7, llama a `replay throws`);
+- `match_rate` (criterio 8);
+- `unexplained_feedback` (criterio 10: retros sin `mode`/`case` o `rule`/`experiment` sin fuentes; debe ser 0).
+
+`python scripts/acceptance.py <session_dir>` imprime cada criterio con PASA o NO PASA. Test: `test_summarize_synthetic_session` sobre `tests/fixtures/session_synthetic/`.
+
+- [ ] **Step 1 (usuario + compañero):** En la laptop del proyector, los dos procesos desde el mismo clon del repo (`coach/` apunta a `scoring/logs/current_session.json`), con `scoring/` en detección automática. Lanzar 15 dardos.
 - [ ] **Step 2:** `python coach/scripts/acceptance.py coach/logs/<sesión>` → ≥ 90 % emparejados; contar a mano 0 emparejamientos equivocados.
 - [ ] **Step 3:** Benchmark de dos cámaras (criterio 11): fps y `release_to_display_ms` de `coach/` con `scoring/` corriendo. Si < 25 fps: bajar resolución de `coach/`, luego `lite`. Si sigue sin alcanzar: demo sin impactos en vivo (marcas `G`) y decidir con el compañero. Documentar.
 - [ ] **Step 4 (usuario):** commit `coach: integración con scoring` (+ ajustes de ventana si hicieron falta).
@@ -323,7 +433,10 @@ Contenido de `rules.toml`, copiado de la spec §9.1 y `research.md` §12.1: R1 (
 
 - [ ] **Step 1 (usuario):** Montaje: marcas en el piso, calibración `C`, `noise_floor.py` con 10 s quieto, bases `B` de cada jugador.
 - [ ] **Step 2:** Criterios 1–11 de la spec §13; anotar resultados en `docs/2026-12-03-decisiones-coach.md`.
-- [ ] **Step 3:** Ensayo: 3 jugadores × 5 rondas × 3 dardos al objetivo `bull`.
+  - Criterio 1: repetir `lsof` con la app completa.
+  - Criterio 6: 5 lanzamientos con el codo tapado, contando a mano que todos digan "No pude evaluar".
+  - Criterios 2, 5, 7, 8 y 10: con `acceptance.py`.
+- [ ] **Step 3:** Ensayo: partida de 501 de `scoring/` con 2–3 jugadores, coach con objetivo `T20`.
 - [ ] **Step 4 (usuario):** commit final; animaciones solo si todo pasa.
 
 ---

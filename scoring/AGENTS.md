@@ -15,7 +15,8 @@ Objetivo de la entrega (3 días): jugar una partida completa de 501 (3 dardos po
 Solo una persona puede cambiarlas.
 
 - No se entrena ningún modelo propio en esta entrega.
-- Hardware: MacBook M1 con 8 GB, sin GPU NVIDIA. Cámara: iPhone 13 Pro Max por Continuity Camera, fija en la posición del dataset D1.
+- Hardware: MacBook M1 con 8 GB, sin GPU NVIDIA. Cámara: iPhone 13 Pro Max por Continuity Camera.
+- Posición de la cámara flexible: fija durante la partida, frontal o con un ángulo de hasta ~40° respecto a la cara de la diana, viendo la diana completa (los 4 cruces de calibración) y fuera de la trayectoria de los dardos. Cada vez que se mueve, se recalibra (tecla K). La posición del dataset D1 es solo el punto de partida, no una obligación.
 - No se depende de dardos pintados ni de colores especiales.
 - Solo 501. Fuera de alcance: entrenar modelos, interfaz proyectada, project mapping, juegos y entrenamientos, app móvil y otros modos de juego.
 - Debe tolerar la luz del proyector y la sombra del jugador desde ahora.

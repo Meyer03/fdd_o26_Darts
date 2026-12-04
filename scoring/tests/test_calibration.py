@@ -1,3 +1,4 @@
+import math
 import tomllib
 
 import numpy as np
@@ -11,6 +12,7 @@ from dartscore.calibration import (
     image_to_board,
     load_calibration,
     save_calibration,
+    viewing_geometry,
 )
 
 # Cámara sintética: 2 px por mm, centro en (500, 400), eje y de la imagen hacia abajo.
@@ -48,6 +50,20 @@ def test_perspective_view_still_scores():
 
 def test_diameter_px():
     assert board_diameter_px(PTS) == pytest.approx(680)
+
+
+def test_viewing_angle_frontal_is_zero(H):
+    angle, major, minor = viewing_geometry(H)
+    assert angle == pytest.approx(0, abs=0.5)
+    assert major == pytest.approx(680, rel=1e-3) and minor == pytest.approx(680, rel=1e-3)
+
+
+def test_viewing_angle_tilted_40():
+    c = math.cos(math.radians(40))
+    pts = [(500 + 2 * x, 400 - 2 * y * c) for x, y in CALIBRATION_POINTS_MM]
+    angle, major, minor = viewing_geometry(compute_homography(pts))
+    assert angle == pytest.approx(40, abs=0.5)
+    assert minor == pytest.approx(680 * c, rel=1e-2)
 
 
 def test_wrong_count_raises():

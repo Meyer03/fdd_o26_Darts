@@ -1,4 +1,5 @@
 import json
+import math
 
 import numpy as np
 import pytest
@@ -140,6 +141,30 @@ def test_calibration_by_clicks(env, tmp_path):
     e = events("diag")[-1]
     assert e["event"] == "calibration_saved" and e["board_diameter_px"] == pytest.approx(340)
     assert e["frame_width_px"] == 1920
+
+
+def test_calibration_logs_viewing_angle(env):
+    ctrl, events, _ = env
+    ctrl.frame_size = (1920, 1080)
+    ctrl.handle_key(ord("k"))
+    for x, y in CALIBRATION_POINTS_MM:
+        ctrl.handle_click(960 + x, 540 - y)
+    e = events("diag")[-1]
+    assert e["viewing_angle_deg"] == pytest.approx(0, abs=0.5)
+    assert e["board_minor_px"] == pytest.approx(340, rel=1e-2)
+    assert not ctrl.message_is_error
+
+
+def test_calibration_warns_when_too_tilted(env):
+    ctrl, events, _ = env
+    ctrl.frame_size = (1920, 1080)
+    ctrl.handle_key(ord("k"))
+    c = math.cos(math.radians(60))
+    for x, y in CALIBRATION_POINTS_MM:
+        ctrl.handle_click(960 + x, 540 - y * c)
+    assert ctrl.H is not None  # se guarda igual: la partida no se detiene
+    assert ctrl.message_is_error and "60" in ctrl.message
+    assert events("diag")[-1]["viewing_angle_deg"] == pytest.approx(60, abs=0.5)
 
 
 def test_calibration_needs_camera(env):

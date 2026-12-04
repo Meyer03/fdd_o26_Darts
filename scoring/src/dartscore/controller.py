@@ -13,7 +13,13 @@ from typing import Callable
 import numpy as np
 
 from dartscore.board import CALIBRATION_LABELS, HELP_TEXT, parse_hit
-from dartscore.calibration import board_diameter_px, compute_homography, load_calibration, save_calibration
+from dartscore.calibration import (
+    board_diameter_px,
+    compute_homography,
+    load_calibration,
+    save_calibration,
+    viewing_geometry,
+)
 from dartscore.eventlog import EventLog
 from dartscore.game501 import START_SCORE, GameState, new_game
 from dartscore.pipeline import record_dart, undo, undone_record
@@ -37,7 +43,11 @@ class Controller:
         diag_log: EventLog,
         settings_path: Path,
         clock_ns: Callable[[], int] = time.monotonic_ns,
+        max_viewing_angle_deg: float = 40.0,
     ) -> None:
+        self.max_viewing_angle_deg = max_viewing_angle_deg
+        self.view_angle_deg: float | None = None
+        self.board_minor_px: float | None = None
         self.players = players
         self.session_id = session_id
         self.darts_log = darts_log
@@ -62,6 +72,7 @@ class Controller:
         if self.calib_pts:
             try:
                 self.H = compute_homography(self.calib_pts)
+                self.view_angle_deg, _, self.board_minor_px = viewing_geometry(self.H)
             except ValueError:
                 self.calib_pts = None
         self.new_game()
@@ -191,6 +202,14 @@ class Controller:
         save_calibration(self.settings_path, pts, w, h)
         self.calib_pts, self.H = pts, H
         diameter = board_diameter_px(pts)
+        angle, major, minor = viewing_geometry(H)
+        self.view_angle_deg, self.board_minor_px = angle, minor
         self.diag_log.emit("calibration_saved", board_diameter_px=round(diameter, 1),
-                           frame_width_px=w, frame_height_px=h, points_px=[list(p) for p in pts])
-        self._say(f"Calibracion guardada. Diana: {diameter:.0f} px de diametro.")
+                           board_major_px=round(major, 1), board_minor_px=round(minor, 1),
+                           viewing_angle_deg=round(angle, 1), frame_width_px=w, frame_height_px=h,
+                           points_px=[list(p) for p in pts])
+        if angle > self.max_viewing_angle_deg:
+            self._say(f"Calibracion guardada, pero la camara esta muy de lado ({angle:.0f} grados, "
+                      f"max {self.max_viewing_angle_deg:.0f}). Acercala al frente y pulsa K.", error=True)
+        else:
+            self._say(f"Calibracion guardada. Diana: {minor:.0f} px (lado corto), angulo {angle:.0f} grados.")

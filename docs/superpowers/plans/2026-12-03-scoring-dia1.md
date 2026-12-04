@@ -183,8 +183,8 @@
 
 ### Tarea 7: Prueba física y cierre del día
 
-- [ ] **Paso 1 (persona):** montar el iPhone en la posición D1 (~2.33 m de la diana, ~2.07 m de alto, alineado al centro), con **Center Stage apagado** (Centro de control → Efectos de video). Si el índice 0 no es el iPhone, poner `[camera] index = 1` en `scoring/settings.local.toml`.
-- [ ] **Paso 2 (persona):** `k` y 4 clics. Anotar `actual_width_px`, `actual_height_px` y `board_diameter_px` de los logs. Criterio para el día 2: con menos de ~400 px de diámetro, probar el zoom 2x/3x (otra app de streaming) antes de programar la detección.
+- [ ] **Paso 1 (persona):** montar el iPhone fijo, viendo la diana completa, fuera de la trayectoria de los dardos y con un ángulo de hasta ~40° (regla S2; punto de partida: posición D1, ~2.33 m de la diana, ~2.07 m de alto). Más cerca da más píxeles. **Center Stage apagado** (Centro de control → Efectos de video). Si el índice 0 no es el iPhone, poner `[camera] index = 1` en `scoring/settings.local.toml`.
+- [ ] **Paso 2 (persona):** `k` y 4 clics. Anotar `actual_width_px`, `actual_height_px`, `board_diameter_px`, `board_minor_px` y `viewing_angle_deg` de los logs; si el ángulo pasa de `max_viewing_angle_deg` (config), la app avisa. Criterio para el día 2: con menos de ~400 px de diámetro, probar el zoom 2x/3x (otra app de streaming) antes de programar la detección.
 - [ ] **Paso 3 (persona):** jugar una partida completa de 501 con 2 jugadores, anotando por teclado. Comparar el marcador final con la suma a mano.
 - [ ] **Paso 4:** actualizar `STATUS.md` con la evidencia: pruebas que pasaron (número), partida jugada (dardos, turnos, ganador), píxeles de la diana y lo que falló.
 - [ ] **Paso 5 (persona):** Bloque C: `git add` de `scoring/STATUS.md` y este plan por ruta, commit `scoring: estado del día 1`, push y PR. Avisar al compañero/a que el PR toca `docs/superpowers/plans/`.

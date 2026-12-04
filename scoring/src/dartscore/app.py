@@ -20,7 +20,6 @@ import cv2
 import numpy as np
 
 from dartscore import __version__
-from dartscore.calibration import board_diameter_px
 from dartscore.camera import CameraThread
 from dartscore.controller import Controller
 from dartscore.eventlog import EventLog, new_session_id, write_current_session
@@ -63,7 +62,8 @@ def main(argv: list[str] | None = None) -> int:
               config=config, config_sha256=hashlib.sha256(config_bytes).hexdigest(),
               settings_local_present=SETTINGS_PATH.exists(), camera_index=camera_index, players=players)
 
-    ctrl = Controller(players, session_id, darts, diag, SETTINGS_PATH)
+    ctrl = Controller(players, session_id, darts, diag, SETTINGS_PATH,
+                      max_viewing_angle_deg=config["calibration"]["max_viewing_angle_deg"])
     diag.emit("calibration_loaded" if ctrl.H is not None else "calibration_missing")
     cam_cfg = config["camera"]
     camera = CameraThread(camera_index, cam_cfg["requested_width"], cam_cfg["requested_height"],
@@ -110,7 +110,8 @@ def main(argv: list[str] | None = None) -> int:
                 info = {
                     "camera": f"{camera.actual_size[0]}x{camera.actual_size[1]} ({camera.status})"
                     if camera.actual_size else camera.status,
-                    "board": f"{board_diameter_px(ctrl.calib_pts):.0f} px de diametro" if ctrl.calib_pts else "sin calibrar (K)",
+                    "board": f"{ctrl.board_minor_px:.0f} px, angulo {ctrl.view_angle_deg:.0f} grados"
+                    if ctrl.calib_pts else "sin calibrar (K)",
                 }
                 cv2.imshow(WINDOW, render(frame, ctrl, lay, overlay, camera.status, info))
                 ctrl.handle_key(cv2.waitKey(1))

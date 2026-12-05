@@ -119,6 +119,40 @@ Las definiciones del plan fallaron con la grabación informal `20261204-104827`.
 
 **Pendiente:** piso de ruido real (falta `tests/fixtures/noise/arm_still.jsonl`) y revalidar estas definiciones con el conjunto de ajuste.
 
+## Visor en vivo
+
+### 2026-12-05 — Segunda ventana para quien opera (cambio de alcance, Tarea 8b)
+
+Meyer aprobó el 2026-12-05 un visor en vivo dentro de la app, en lugar de un script `live_view.py` aparte. La spec lo recoge en §2 (extras) y §11.
+
+Decisiones:
+
+- **Cerrado al arrancar; `V` lo abre y lo cierra.** Sin pedirlo, la app se comporta igual que antes, y con una sola pantalla el visor no tapa la ventana Coach. Coste si está mal: abrirlo al arrancar es una línea.
+- **Pantalla.** Con dos pantallas y el panel en pantalla completa, va centrado en la que no usa el panel. Con una sola pantalla, o si el panel quedó en una ventana (`display_fallback`), va en la esquina superior izquierda de la pantalla principal. No hay clave nueva en `config.toml`.
+- **Teclas y cierre.** Las teclas valen con cualquiera de las dos ventanas enfocada. Cerrar el visor con el botón de la ventana equivale a `V`; cerrar la ventana Coach equivale a `Q`.
+- **Landmarks crudos.** Los números del visor no pasan por el One Euro: el filtro de las métricas se reinicia por ventana de lanzamiento (C2) y en vivo no hay ventana. Por eso tiemblan más que las métricas de un lanzamiento.
+- **Número oculto si la articulación no se ve.** El ángulo del codo y la altura del codo se muestran como "—" cuando una articulación de la que dependen está por debajo de `quality.min_visibility` (C3).
+- **Altura del codo** = (y del codo − y del hombro) ÷ brazo superior de ese frame; positivo = codo abajo, como `elbow_drop`.
+- **Límite de fps.** `[viewer] max_fps = 0` dibuja cada frame de la cámara; con otro valor, el visor dibuja en promedio esos fps. Si con el visor abierto `perf_summary` baja de ~30 fps o `release_to_display_ms` empeora, se pone en 15 y se anota aquí.
+- **Ayuda de teclas.** La app imprime las teclas en la terminal al arrancar y en `python -m coach --help`.
+- **Foco y pantalla completa.** Al arrancar se fija `SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS=0` para que el panel en pantalla completa no se minimice cuando el visor o la terminal reciben el foco.
+
+**Medición con cámara real (2026-12-05, sesión `20261205-090535`).** iPhone por Continuity Camera, una sola pantalla (panel en ventana), 9 min; visor abierto 5 min seguidos (9122 frames dibujados) con `max_fps = 0`.
+
+| | fps (resúmenes de 5 s) | latencia de pose p50 | p95 |
+|---|---|---|---|
+| Visor abierto | 30,0 (mínimo 28,8, al abrir) | 12–19 ms | ≤ 29 ms |
+| Visor cerrado | 30,0 (mínimo 28,2) | 11–13 ms | ≤ 30 ms |
+
+- **Decisión:** `max_fps` se queda en 0. El visor no baja los fps ni sube la latencia de pose.
+- **Lanzamientos:** 4, todos del detector automático, con el visor abierto. `release_to_display_ms` 521–556 ms: 500 ms son la espera `post_peak_s` del detector y 21–56 ms el cálculo y el dibujo, igual que sin visor (20–50 ms con `Espacio` en las sesiones del 2026-12-04).
+- 0 excepciones. El aviso de SDL2 duplicado no dio problemas con dos ventanas.
+- Los 4 lanzamientos fueron gestos de prueba frente al escritorio, no lanzamientos reales: el detector sigue con los umbrales iniciales (falta el Step 3 de la Tarea 7).
+
+**Pendiente de comprobar** (Meyer): `Espacio` con el visor abierto y el foco en cada ventana; cerrar el visor con el botón de la ventana; y, con el proyector conectado, que el visor salga en la pantalla de la laptop y el panel no se minimice al hacer clic en él.
+
+**Pendiente de código** (Tareas 11 y 12): resaltar en amarillo la articulación de la retro tras cada lanzamiento.
+
 ## Rulings de la implementación
 
 - `load_config` devuelve el TOML sin resolver rutas; `resolve_path(config_path, value)` resuelve las relativas contra la carpeta del config.

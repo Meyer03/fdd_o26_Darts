@@ -108,7 +108,7 @@ class FakeDisplay:
         self._polls = 0
 
     def info(self):
-        return {"fallback": self.fallback}
+        return {"fallback": self.fallback, "num_displays": 1, "display_index": 0, "fullscreen": False}
 
     def show_state(self, state, header):
         self.record.append(("show_state", state))
@@ -523,7 +523,19 @@ def test_run_wires_paths_and_quits(tmp_path, monkeypatch):
     monkeypatch.setattr(app_mod, "Capture", Cap)
     monkeypatch.setattr(app_mod, "PoseEstimator", Pose)
     monkeypatch.setattr(app_mod, "Display", Disp)
+    apps = []
+
+    class SpyApp(app_mod.App):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            apps.append(self)
+
+    monkeypatch.setattr(app_mod, "App", SpyApp)
     app_mod.run(cfg_path)
+    # `run()` construye el visor y lo pasa a la app, pero no lo abre al arrancar.
+    from coach.viewer import Viewer
+
+    assert isinstance(apps[0]._viewer, Viewer) and not apps[0]._viewer.is_open  # noqa: SLF001
 
     cfg = load_config(cfg_path)
     index, width, height, kw, cap = built["capture"]
@@ -1089,3 +1101,11 @@ def test_detector_exception_logged_and_loop_continues(rig):
     exc = [r for r in events(rig) if r["event"] == "frame_exception"]
     assert len(exc) == 1 and "detector roto" in exc[0]["traceback"]
     assert len([r for r in events(rig, "throws") if r["event"] == "throw"]) == 1
+
+
+def test_start_prints_keys_help(rig, capsys):
+    import coach
+
+    rig.app.start()
+    rig.app.shutdown("test")
+    assert f"[coach] {coach.KEYS_HELP}" in capsys.readouterr().out

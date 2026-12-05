@@ -70,3 +70,6 @@ small_font_px = 40
 
 [arm]
 side = "right"
+
+[viewer]
+max_fps = 0                  # visor en vivo (tecla V): 0 = dibuja cada frame de la cámara; poner 15 si perf_summary baja de ~30 fps con el visor abierto

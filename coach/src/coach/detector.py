@@ -22,14 +22,13 @@ from typing import NamedTuple
 
 import numpy as np
 
-from coach.kinematics import ARM_LANDMARKS, OneEuro, angle_deg, to_pixels
+from coach.kinematics import ARM_LANDMARKS, VISIBILITY, OneEuro, angle_deg, to_pixels
 from coach.types import FrameSample
 
 REST, AIMING, THROWING, COOLDOWN = "rest", "aiming", "throwing", "cooldown"
 # Robustez (no se ajustan con datos):
 MAX_FRAME_GAP_MS = 1000  # hueco mayor entre frames = cámara perdida: vuelta a REPOSO y señales reiniciadas
 FOREARM_MEDIAN_FRAMES = 60  # frames válidos (~2 s) para la mediana de la longitud del antebrazo
-VISIBILITY = 3  # columna de visibility en landmarks (x, y, z, visibility, presence)
 
 
 class StateChange(NamedTuple):

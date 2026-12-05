@@ -22,6 +22,9 @@ HIP_LANDMARKS = {"right": 24, "left": 23}
 SHOULDER_LANDMARKS = (11, 12)
 HIPS = (23, 24)
 
+# Columna de visibility en los landmarks (x, y, z, visibility, presence).
+VISIBILITY = 3
+
 
 def to_pixels(lm: np.ndarray, w: int, h: int) -> np.ndarray:
     """(..., 33, C>=2) normalizado -> (..., 33, 2) float64 en píxeles. No muta la entrada."""

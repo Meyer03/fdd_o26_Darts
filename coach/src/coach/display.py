@@ -9,8 +9,11 @@ Los fallos internos nunca se muestran en la pared; el texto visible no usa la pa
 import os
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+# Sin esto, SDL puede minimizar el panel en pantalla completa cuando otra ventana (visor, terminal) recibe el foco.
+os.environ.setdefault("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0")
 
 import tomllib  # noqa: E402
+import warnings  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import pygame  # noqa: E402
@@ -22,11 +25,14 @@ KEY_SPACE = "space"
 KEY_Q = "q"
 KEY_R = "r"  # grabación on/off
 KEY_L = "l"  # marca de lanzamiento durante la grabación
+KEY_V = "v"  # visor en vivo (segunda ventana) abierto/cerrado
+KEY_CLOSE_VIEWER = "close_viewer"  # el operador cerró la ventana del visor (no es una tecla)
 _KEY_MAP = {
     pygame.K_SPACE: KEY_SPACE,
     pygame.K_q: KEY_Q,
     pygame.K_r: KEY_R,
     pygame.K_l: KEY_L,
+    pygame.K_v: KEY_V,
 }
 
 # Texto de cada estado: (línea grande, línea pequeña). Sin la palabra "error".
@@ -101,6 +107,16 @@ def _wrap(font: pygame.font.Font, text: str, max_width: int, max_lines: int | No
     return kept
 
 
+def _main_window_id() -> int | None:
+    """Id SDL de la ventana que creó `set_mode`; con dos ventanas sirve para saber cuál se cerró."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)  # from_display_module está en desuso
+            return pygame.Window.from_display_module().id
+    except (pygame.error, AttributeError):
+        return None
+
+
 class Display:
     def __init__(self, cfg: dict, calibration_path: Path, *, display_index: int | None = None):
         """Abre el panel en pantalla completa en el proyector o, si no se puede, en una ventana.
@@ -134,6 +150,7 @@ class Display:
             self.fallback = True
             self._screen = pygame.display.set_mode(FALLBACK_WINDOW_SIZE, 0, display=0)
         pygame.display.set_caption(WINDOW_TITLE)
+        self._main_window_id = _main_window_id()
         pygame.mouse.set_visible(self.fallback)
 
         self._num_displays = num
@@ -202,7 +219,11 @@ class Display:
         pygame.display.flip()
 
     def poll_keys(self) -> list[str]:
-        """Vacía la cola de eventos de pygame; cerrar la ventana cuenta como `q`."""
+        """Vacía la cola de eventos de pygame (una sola para todas las ventanas).
+
+        Las teclas valen igual venga el evento de la ventana que venga. Cerrar la ventana principal
+        (o `QUIT`) cuenta como `q`; cerrar cualquier otra, como `close_viewer`.
+        """
         keys: list[str] = []
         for event in pygame.event.get():
             if event.type == pygame.KEYDOWN:
@@ -211,6 +232,11 @@ class Display:
                     keys.append(name)
             elif event.type == pygame.QUIT:
                 keys.append(KEY_Q)
+            elif event.type == pygame.WINDOWCLOSE:
+                # La ventana principal manda `event.window = None` (comprobado con el driver dummy): cuenta como `q`.
+                window_id = getattr(getattr(event, "window", None), "id", None)
+                is_other = self._main_window_id is not None and window_id not in (None, self._main_window_id)
+                keys.append(KEY_CLOSE_VIEWER if is_other else KEY_Q)
         return keys
 
     def close(self) -> None:

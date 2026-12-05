@@ -59,8 +59,11 @@ Ninguna de las dos se presenta como una técnica "ideal" universal, porque la ev
 - Analizar videos de profesionales: no es viable (tomas oblicuas, clips recomprimidos, términos de YouTube y copyright; `research.md` §12.3).
 - Modelos adicionales o LLMs en tiempo real.
 - Hand Landmarker, DTW, projection mapping automático.
-- Esqueleto en vivo durante el gesto, animaciones (extra si sobra tiempo), cámara lenta, comparación entre sesiones, cuentas, nube, app móvil.
+- Esqueleto en vivo durante el gesto **en el panel proyectado**, animaciones (extra si sobra tiempo), cámara lenta, comparación entre sesiones, cuentas, nube, app móvil.
 - Comunicación por red entre laptops.
+
+**Extras aprobados (fuera de los objetivos, no bloquean la demo)**
+- **Visor en vivo** (aprobado por Meyer el 2026-12-05): una segunda ventana en la pantalla de la laptop, para quien opera, con el frame de la cámara, el brazo dibujado y números en vivo (§11). No se proyecta, así que no rompe la regla de que nada se mueve junto a la diana (`coach/AGENTS.md` C4). Sustituye a la idea de un script `live_view.py` aparte.
 
 **Anti-objetivos (fracaso aunque "funcione")**
 - Una retro o sugerencia inventada cuando la pose no es fiable o no hay datos suficientes.
@@ -355,7 +358,24 @@ Panel fijo a un lado de la diana (nunca encima), fondo negro (el negro no proyec
 
 **Calibración manual (`C`):** flechas mueven el panel, `+`/`−` lo escalan; se guarda en `calibration.local.toml`. La inclinación se corrige con el keystone/4 esquinas del proyector.
 
-**Teclado:** `1`/`2`/`3` jugador · `T` objetivo · `B` base · `G` marcar el último tiro como bueno · `C` calibrar · `Espacio` disparo manual · `P` pausa · `R` grabación · `L` marca de lanzamiento (grabación) · `Q` salir.
+**Teclado:** `1`/`2`/`3` jugador · `T` objetivo · `B` base · `G` marcar el último tiro como bueno · `C` calibrar · `Espacio` disparo manual · `P` pausa · `R` grabación · `L` marca de lanzamiento (grabación) · `V` visor en vivo · `Q` salir. Las teclas valen con cualquiera de las dos ventanas enfocada.
+
+### Visor en vivo (ventana de quien opera; no se proyecta)
+
+Extra aprobado el 2026-12-05 (§2). `V` abre y cierra una segunda ventana; al arrancar está cerrada.
+
+- **Dónde:** en la pantalla de la laptop, nunca en la del proyector. Con dos pantallas y el panel en pantalla completa, va en la que no usa el panel; con una sola pantalla, o si el panel quedó en una ventana, va en la pantalla principal.
+- **Qué muestra:** el frame de la cámara con puntos y líneas en hombro, codo, muñeca y cadera del brazo de `arm.side`, y estos números en vivo:
+  - ángulo del codo;
+  - altura del codo respecto al hombro, en brazos superiores, positivo = codo abajo (mismo signo y normalización que `elbow_drop`, §8);
+  - visibilidad de cada articulación;
+  - fps y latencia de pose.
+- **Colores:** cada articulación va en verde si su visibilidad es ≥ `quality.min_visibility` y en rojo si no. Es solo calidad de detección: el texto dice "se ve" o "no se ve", nunca "bien" o "mal". Un número que depende de una articulación que no se ve se muestra como "—".
+- **Tras cada lanzamiento** (cuando exista el motor de retro, §10): la articulación de la retro se resalta en amarillo, con el mismo caso y texto que el panel, hasta el siguiente lanzamiento. `consistent` deja todo en verde; "No pude evaluar", en gris. Sin umbrales nuevos.
+- **Datos:** usa el frame y los landmarks que el bucle principal ya tiene; no abre la cámara otra vez ni corre la pose dos veces. Los números salen de los landmarks crudos, sin suavizar, con las mismas funciones que las métricas.
+- **El panel no cambia:** abrir, cerrar o dibujar el visor no redibuja el panel proyectado.
+- **Logs:** `viewer_opened` y `viewer_closed` en `diagnostics.jsonl`; nada por frame. No guarda imágenes.
+- **Rendimiento:** con el visor abierto la pose sigue en ~30 fps y `release_to_display_ms` no empeora; si no se cumple, `[viewer] max_fps` lo limita a 15 fps.
 
 ## 12. Estrategia de logging
 
@@ -365,7 +385,7 @@ Cumple los principios comunes (§1) y `coach/AGENTS.md` (C1–C2). En `coach/log
 - `diagnostics.jsonl`:
   - al arrancar: versiones, configuración completa, `config_hash`, reglas completas, `rules_version`, `rules_hash`, cámara, resolución y fps;
   - cada 5 s: fps, latencia de pose p50/p95, % de frames con baja confianza, estado del lector de impactos;
-  - eventos: estados del detector, cámara perdida o recuperada, impactos sin emparejar, `setup_mismatch`, errores con traza.
+  - eventos: estados del detector, cámara perdida o recuperada, impactos sin emparejar, `setup_mismatch`, visor abierto o cerrado, errores con traza.
 - `throws.jsonl`, una línea por lanzamiento:
   - identidad y captura: `throw_id`, `player_id`, `target`, `trigger`, `config_hash`, `width`, `height`, frames crudos con `t_capture_ms`, `t_release_ms` (monotónico);
   - evaluación: fases, calidad, métricas, pose clave;

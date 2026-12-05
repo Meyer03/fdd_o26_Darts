@@ -39,7 +39,7 @@ DURATION_FLOOR_INTERVALS = 2
 TAIL_TOLERANCE_FRAMES = 1.5
 
 
-def _ratio(num: float, den: float) -> float:
+def ratio(num: float, den: float) -> float:
     """num / den como float, o nan si falta alguno o `den` no es positivo."""
     if not (np.isfinite(num) and np.isfinite(den)) or den <= 0.0:
         return float("nan")
@@ -88,12 +88,12 @@ def compute_metrics(window: ThrowWindow, phases: Phases, smoothed: np.ndarray, s
         trunk_move = float(np.hypot(*mid_move))
         drop = float(elbow_move[1])
     return {
-        "elbow_drift": _ratio(drift, upper),
-        "trunk_drift": _ratio(trunk_move, trunk),
+        "elbow_drift": ratio(drift, upper),
+        "trunk_drift": ratio(trunk_move, trunk),
         "elbow_min_angle_deg": _extremum(angles[a : r + 1], np.min),
         "follow_through_angle_deg": _extremum(angles[r:], np.max),
         "throw_duration_ms": float(frames[phases.follow_end].t_capture_ms - frames[b].t_capture_ms),
-        "elbow_drop": _ratio(drop, upper),
+        "elbow_drop": ratio(drop, upper),
     }
 
 

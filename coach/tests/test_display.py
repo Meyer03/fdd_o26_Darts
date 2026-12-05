@@ -186,3 +186,89 @@ def test_drawing_is_visible_and_stays_fixed(disp):
     assert not (first == ready).all()
     disp.poll_keys()  # sin llamadas de dibujo: la imagen no cambia
     assert (first == _pixels()).all()
+
+
+# --- tecla V y segunda ventana (tarea 8b) ----------------------------------------
+
+
+def test_key_v_and_close_viewer_constants(display_mod):
+    assert display_mod.KEY_V == "v"
+    assert display_mod.KEY_CLOSE_VIEWER == "close_viewer"
+
+
+def test_poll_keys_translates_v(disp):
+    import pygame
+
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_v))
+    assert disp.poll_keys() == ["v"]
+
+
+def test_window_close_of_main_window_means_quit(disp):
+    import pygame
+
+    other = pygame.Window("otra", size=(100, 100))
+    try:
+        main_window = disp._main_window_id  # noqa: SLF001
+        assert main_window is not None and main_window != other.id
+
+        class FakeWindow:  # evento cuya ventana tiene el id de la principal
+            id = main_window
+
+        pygame.event.post(pygame.event.Event(pygame.WINDOWCLOSE, window=FakeWindow()))
+        assert disp.poll_keys() == ["q"]
+    finally:
+        other.destroy()
+
+
+def test_window_close_with_window_none_means_quit(disp):
+    import pygame
+
+    # El driver dummy manda `window=None` para la ventana principal: nunca debe tomarse por "otra ventana".
+    pygame.event.post(pygame.event.Event(pygame.WINDOWCLOSE, window=None))
+    assert disp.poll_keys() == ["q"]
+
+
+def test_window_close_of_other_window_means_close_viewer(disp):
+    import pygame
+
+    other = pygame.Window("otra", size=(100, 100))
+    try:
+        pygame.event.post(pygame.event.Event(pygame.WINDOWCLOSE, window=other))
+        assert disp.poll_keys() == ["close_viewer"]
+    finally:
+        other.destroy()
+
+
+def test_keydown_from_other_window_is_translated_the_same(disp):
+    import pygame
+
+    other = pygame.Window("otra", size=(100, 100))
+    try:
+        pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE, window=other))
+        pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_v, window=other))
+        assert disp.poll_keys() == ["space", "v"]
+    finally:
+        other.destroy()
+
+
+def test_creating_panel_emits_no_warnings_and_keeps_minimize_off(display_mod, tmp_path):
+    import warnings
+
+    assert os.environ["SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS"] == "0"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        d = display_mod.Display(load_config(CONFIG_PATH), tmp_path / "x.toml")
+        d.close()
+
+
+# --- ayuda de teclas ------------------------------------------------------------
+
+
+def test_keys_help_mentions_v_and_is_in_cli_help(capsys):
+    import coach
+    from coach.__main__ import main
+
+    assert "V visor en vivo" in coach.KEYS_HELP and "Q salir" in coach.KEYS_HELP
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    assert coach.KEYS_HELP in " ".join(capsys.readouterr().out.split())

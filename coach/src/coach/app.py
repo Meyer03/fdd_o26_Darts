@@ -10,30 +10,33 @@ El detector automático y Espacio pasan por la misma ruta (`_register_throw`), m
 import sys
 import time
 import traceback
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 
+import coach
 from coach.buffer import RingBuffer
 from coach.capture import Capture
 from coach.config import config_hash, load_config, resolve_path
 from coach.detector import Detector
-from coach.display import KEY_L, KEY_Q, KEY_R, KEY_SPACE, Display
-from coach.kinematics import ARM_LANDMARKS, smooth_window, speeds
+from coach.display import KEY_CLOSE_VIEWER, KEY_L, KEY_Q, KEY_R, KEY_SPACE, KEY_V, Display
+from coach.kinematics import ARM_LANDMARKS, VISIBILITY, smooth_window, speeds
 from coach.logs import Session
 from coach.pose import N_LANDMARKS, PoseEstimator
 from coach.recording import Recorder
 from coach.types import Feedback, FrameSample, ThrowWindow
+from coach.viewer import Viewer
 
 PLAYER_ID = "jugador_1"
 PLAYER_LABEL = "JUGADOR 1"
 RECORDING_SUFFIX = " · GRABANDO"
 IDLE_SLEEP_S = 0.002  # espera cuando no hay frame nuevo (evita el bucle ocupado)
 HEALTH_CHECK_INTERVAL_MS = 1000
+LIVE_STATS_FRAMES = 30  # ventana de fps y latencia de pose que muestra el visor en vivo
 EXCEPTION_LOG_MIN_INTERVAL_MS = 1000  # como máximo una traza por segundo y tipo en el log
 IMPACTS_READER_STATE = "off"  # lector de impactos: llega en la Tarea 9
-VISIBILITY = 3  # columna de visibility en landmarks (x, y, z, visibility, presence)
 HIP_LANDMARK = {"right": 24, "left": 23}  # índices de MediaPipe Pose
 # Hombro, codo, muñeca y cadera del lado de tiro: los que cuentan para la baja confianza.
 ARM_JOINTS = {side: (*ARM_LANDMARKS[side], HIP_LANDMARK[side]) for side in ARM_LANDMARKS}
@@ -70,6 +73,28 @@ class PerfStats:
             "low_confidence_pct": 100.0 * self._low_confidence / frames if frames else None,
             "impacts_reader": impacts_reader,
         }
+
+
+class LiveStats:
+    """fps y latencia de pose sobre los últimos `LIVE_STATS_FRAMES` frames procesados (para el visor)."""
+
+    def __init__(self):
+        self._frames: deque[tuple[int, int]] = deque(maxlen=LIVE_STATS_FRAMES)  # (t_capture_ms, latency_ms)
+
+    def add(self, t_capture_ms: int, latency_ms: int) -> None:
+        self._frames.append((t_capture_ms, latency_ms))
+
+    def fps(self) -> float | None:
+        """`(n − 1) * 1000 / (t_último − t_primero)`; None con menos de 2 frames o intervalo 0."""
+        if len(self._frames) < 2:
+            return None
+        span = self._frames[-1][0] - self._frames[0][0]
+        return (len(self._frames) - 1) * 1000.0 / span if span > 0 else None
+
+    def pose_latency_ms(self) -> float | None:
+        if not self._frames:
+            return None
+        return float(np.median([lat for _, lat in self._frames]))
 
 
 class CameraMonitor:
@@ -124,6 +149,7 @@ class App:
         display,
         clock: Callable[[], int] = monotonic_ms,
         sleep: Callable[[float], None] = time.sleep,
+        viewer: Viewer | None = None,
     ):
         self._session = session
         self._capture = capture
@@ -131,6 +157,7 @@ class App:
         self._display = display
         self._clock = clock
         self._sleep = sleep
+        self._viewer = viewer
 
         self._cfg = cfg
         self._buffer = RingBuffer(cfg["buffer"]["seconds"])
@@ -152,6 +179,11 @@ class App:
         self._perf = PerfStats()
         self._frame_errors = ExceptionThrottle()
         self._camera_errors = ExceptionThrottle()
+        self._viewer_errors = ExceptionThrottle()
+        self._viewer_close_errors = ExceptionThrottle()
+        self._live = LiveStats()
+        self._last_frame: tuple[np.ndarray, FrameSample, int] | None = None  # (frame, muestra, latencia), sin copiar
+        self._frame_pending = False  # hay un frame procesado que el visor aún no dibujó
         self._throw_count = 0
         self._stop_reason: str | None = None
         self._shut_down = False
@@ -173,6 +205,7 @@ class App:
             )
         self._display.show_state("camera_lost", self._header())  # esperando el primer frame
         self._capture.start()
+        print(f"[coach] {coach.KEYS_HELP}", flush=True)
 
     def step(self) -> bool:
         """Una iteración del bucle; devuelve False cuando hay que salir."""
@@ -184,6 +217,7 @@ class App:
             self._handle_frame(*item)
         self._handle_keys()
         self._periodic(self._clock())
+        self._draw_viewer()  # al final: la retro de un lanzamiento y su log salen antes
         if item is None and self._stop_reason is None:
             self._sleep(IDLE_SLEEP_S)
         return self._stop_reason is None
@@ -213,6 +247,7 @@ class App:
             return
         self._shut_down = True
         steps = (
+            ("viewer", lambda: self._close_viewer("shutdown")),  # antes de `display.close` (pygame.display.quit)
             ("recording", self._stop_recording),
             ("app_stop", lambda: self._session.emit(
                 "diagnostics",
@@ -296,6 +331,9 @@ class App:
         sample = FrameSample(t_capture_ms, int(width), int(height), landmarks)
         self._buffer.push(sample)
         self._perf.add_frame(latency_ms, low_confidence)
+        self._live.add(t_capture_ms, latency_ms)
+        self._last_frame = (frame, sample, latency_ms)
+        self._frame_pending = True
         self._last_frame_t_ms = t_capture_ms
         self._recorder.add(sample)
         self._detect(sample)
@@ -315,7 +353,9 @@ class App:
             if key == KEY_Q:
                 self._stop_reason = "quit_key"
                 break
-            if key == KEY_SPACE:
+            if key in (KEY_V, KEY_CLOSE_VIEWER):
+                self._handle_viewer_key(key)
+            elif key == KEY_SPACE:
                 try:
                     self._manual_trigger(self._clock())
                 except Exception:
@@ -328,6 +368,51 @@ class App:
                         self._mark_throw()
                 except Exception:
                     self._session.emit("diagnostics", "recording_exception", traceback=traceback.format_exc())
+
+    # --- visor en vivo (segunda ventana del operador) ---
+
+    def _handle_viewer_key(self, key: str) -> None:
+        viewer = self._viewer
+        if viewer is None:
+            return
+        try:
+            if viewer.is_open:
+                self._close_viewer("key" if key == KEY_V else "window_close")
+            elif key == KEY_V:
+                fields = viewer.open()
+                self._frame_pending = False  # solo se dibujan frames nuevos; el último puede ser de antes de abrir
+                self._session.emit("diagnostics", "viewer_opened", **fields)
+        except Exception:
+            self._viewer_failed()
+
+    def _close_viewer(self, reason: str) -> None:
+        """Cierra el visor si estaba abierto y registra `viewer_closed`."""
+        if self._viewer is None:
+            return
+        info = self._viewer.close()
+        if info is not None:
+            self._session.emit("diagnostics", "viewer_closed", reason=reason, **info)
+
+    def _draw_viewer(self) -> None:
+        viewer = self._viewer
+        if viewer is None or not viewer.is_open or not self._frame_pending or self._last_frame is None:
+            return
+        self._frame_pending = False
+        frame, sample, _ = self._last_frame
+        try:
+            viewer.draw(frame, sample, fps=self._live.fps(), pose_latency_ms=self._live.pose_latency_ms())
+        except Exception:
+            self._viewer_failed()
+
+    def _viewer_failed(self) -> None:
+        """Llamar dentro de un `except`: registra la traza, cierra el visor y deja seguir la app."""
+        self._log_exception(self._viewer_errors, "viewer_exception")
+        frames_drawn = self._viewer.frames_drawn
+        try:
+            self._viewer.close()
+        except Exception:
+            self._log_exception(self._viewer_close_errors, "viewer_exception")  # el visor queda cerrado igual
+        self._session.emit("diagnostics", "viewer_closed", reason="exception", frames_drawn=frames_drawn)
 
     # --- modo grabación ---
 
@@ -518,11 +603,12 @@ def run_loop(
     clock: Callable[[], int] = monotonic_ms,
     sleep: Callable[[float], None] = time.sleep,
     max_iterations: int | None = None,
+    viewer: Viewer | None = None,
 ) -> None:
     """Atajo: construye `App` con los componentes dados y lo ejecuta hasta salir."""
-    App(cfg, session=session, capture=capture, pose=pose, display=display, clock=clock, sleep=sleep).run(
-        max_iterations
-    )
+    App(
+        cfg, session=session, capture=capture, pose=pose, display=display, clock=clock, sleep=sleep, viewer=viewer
+    ).run(max_iterations)
 
 
 def run(cfg_path: Path) -> None:
@@ -546,8 +632,16 @@ def run(cfg_path: Path) -> None:
         built.append(pose.close)
         display = Display(cfg, config_dir / "calibration.local.toml")
         built.append(display.close)
+        info = display.info()
+        # El visor no se abre al arrancar: la tecla V lo abre.
+        viewer = Viewer(
+            cfg,
+            num_displays=info["num_displays"],
+            coach_display_index=info["display_index"],
+            coach_fullscreen=info["fullscreen"],
+        )
         # App lee claves del config (p. ej. arm.side): un config mal escrito falla aquí, protegido.
-        app = App(cfg, session=session, capture=capture, pose=pose, display=display)
+        app = App(cfg, session=session, capture=capture, pose=pose, display=display, viewer=viewer)
     except Exception:
         session.emit("diagnostics", "startup_exception", traceback=traceback.format_exc())
         for close in reversed(built):

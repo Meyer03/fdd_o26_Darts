@@ -149,7 +149,12 @@ Decisiones:
 - 0 excepciones. El aviso de SDL2 duplicado no dio problemas con dos ventanas.
 - Los 4 lanzamientos fueron gestos de prueba frente al escritorio, no lanzamientos reales: el detector sigue con los umbrales iniciales (falta el Step 3 de la Tarea 7).
 
-**Pendiente de comprobar** (Meyer): `Espacio` con el visor abierto y el foco en cada ventana; cerrar el visor con el botón de la ventana; y, con el proyector conectado, que el visor salga en la pantalla de la laptop y el panel no se minimice al hacer clic en él.
+**Comprobado con cámara real (2026-12-05, sesión `20261205-092348`, una pantalla, 83 s).** 8 lanzamientos: 5 del detector automático y 3 con `Espacio`, uno de ellos con el visor abierto. El visor se cerró con el botón de la ventana (`viewer_closed` con `reason` `window_close`, 625 frames dibujados) y la app siguió hasta `Q`.
+
+- Con `Espacio`, `release_to_display_ms` incluye el tiempo entre el pico del gesto y la tecla (626–1404 ms en esta sesión). La latencia del criterio 5 se mide con los disparos automáticos (521–556 ms).
+- **Incidencia repetida:** ese día el iPhone volvió a no conectar (4 sesiones sin ningún frame, 08:55–09:01). Se arregló reiniciando la Mac, igual que el 2026-12-04.
+
+**Pendiente de comprobar** (Meyer, con el proyector conectado): que el visor salga en la pantalla de la laptop y que el panel en pantalla completa no se minimice al hacer clic en el visor.
 
 **Pendiente de código** (Tareas 11 y 12): resaltar en amarillo la articulación de la retro tras cada lanzamiento.
 
@@ -160,7 +165,27 @@ Decisiones:
 
 ## Integración
 
-(pendiente)
+### 2026-12-05 — Lectura de dardos de `scoring/` (plan, Tarea 9)
+
+`coach/` lee `scoring/logs/current_session.json` y sigue el `darts.jsonl` que indica (`coach/src/coach/impacts.py`). Contrato: `docs/2026-12-03-formato-eventos-dardos.md`. Todo probado con archivos sintéticos y con `coach/scripts/fake_darts.py`; **falta la prueba con la app real de `scoring/`** (Tarea 14).
+
+Decisiones tomadas al implementar (la spec §14 no las fijaba):
+
+- **Se empareja por `detected_t_mono_ms`, no por la hora en que llega la línea.** Si `scoring/` escribe la línea tarde (por ejemplo, tras confirmar con Enter), el dardo sigue correspondiendo al lanzamiento cuya ventana contiene su `detected_t_mono_ms`.
+- **Lanzamiento sin dardo.** Al vencer su ventana (`match_max_ms`) se escribe `throw_impact` con `impact: null` y `reason: "window_expired"`. Si después llega una línea tardía que sí cae en su ventana, se escribe otra línea `throw_impact` para el mismo lanzamiento. **Regla de lectura: la última línea `throw_impact` de un `throw_id` es la que vale.**
+- **Dardo sin lanzamiento.** Un dardo sin usar pasa a `impact_unmatched` cuando su antigüedad supera `match_max_ms`. Hasta entonces espera, porque el lanzamiento se registra después de la suelta (0,5 s el automático, hasta 1,5 s con `Espacio`).
+- **Dibujo del impacto (C4).** Solo se dibuja si el lanzamiento es el último registrado, la posición es `detected` o `clicked`, no han pasado más de `match_max_ms` desde la suelta y a ese lanzamiento no se le dibujó ya un impacto. En cualquier otro caso se registra (`drawn: false`) y el panel no cambia.
+- **Deshacer.** `dart_undone` de un dardo emparejado escribe `throw_impact` con `impact: null` y `reason: "undone"`, sin tocar el panel; el lanzamiento queda abierto a otro dardo.
+- **Jugador distinto.** `player_mismatch` se registra y el emparejamiento se mantiene.
+- **Estado del lector** en `perf_summary.impacts_reader`: `no_pointer`, `no_file` o `following` (`off` si la app corre sin lector).
+- **Líneas rechazadas.** Como mucho 20 `impact_line_rejected` por sondeo; el resto se cuenta en una línea `impact_lines_rejected_omitted`.
+
+Limitaciones conocidas:
+
+- **`scoring/` hoy anota los dardos con el teclado** (`position_source: "segment_center"`, `STATUS.md` del día 1). Esos dardos llegan fuera de la ventana y no tienen posición exacta: casi todos acabarán en `impact_unmatched`, y los que emparejen no cuentan para elegir los mejores tiros ni se dibujan (spec §14).
+- **Lanzamientos muy seguidos.** Con la regla de la spec (cada lanzamiento toma el primer dardo sin usar de su ventana), si el dardo de un lanzamiento falta y el siguiente lanzamiento llega a menos de ~2,2 s, el dardo del segundo se asigna al primero. Se mide con la sesión de 15 tiros de la Tarea 14 (criterio 8). Alternativa si falla: asignar cada dardo al lanzamiento más reciente cuya ventana lo contiene.
+
+**Probar sin `scoring/`** (con su app apagada; `scoring/logs/` está en `.gitignore`): en una terminal la app de `coach/`, y en otra `cd coach && PYTHONPATH=src .venv/bin/python scripts/fake_darts.py ../scoring/logs`. Teclas: `t` T20 cerca del centro, `s` S20 lejos, `m` fuera, `u` deshacer el último, `n` sesión nueva, `q` salir.
 
 ## Aceptación
 

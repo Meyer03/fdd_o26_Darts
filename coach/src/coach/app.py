@@ -5,6 +5,8 @@ inyectados (captura, pose, panel, sesión de logs, reloj y espera) para poder pr
 sin cámara ni ventana. Los componentes no escriben logs: la app registra sus eventos.
 El detector automático y Espacio pasan por la misma ruta (`_register_throw`), marcada con
 `trigger` "auto" o "manual" (principios §6). La retro aún es fija ("Lanzamiento n registrado").
+Los dardos de `scoring/` llegan por `DartFeed` y se emparejan con `ImpactMatcher`: la app solo los
+dibuja y los registra (`throw_impact` en throws, el resto en diagnostics).
 """
 
 import sys
@@ -12,6 +14,7 @@ import time
 import traceback
 from collections import deque
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +25,7 @@ from coach.capture import Capture
 from coach.config import config_hash, load_config, resolve_path
 from coach.detector import Detector
 from coach.display import KEY_CLOSE_VIEWER, KEY_L, KEY_Q, KEY_R, KEY_SPACE, KEY_V, Display
+from coach.impacts import DartFeed, ImpactEvent, ImpactMatcher
 from coach.kinematics import ARM_LANDMARKS, VISIBILITY, smooth_window, speeds
 from coach.logs import Session
 from coach.pose import N_LANDMARKS, PoseEstimator
@@ -36,7 +40,8 @@ IDLE_SLEEP_S = 0.002  # espera cuando no hay frame nuevo (evita el bucle ocupado
 HEALTH_CHECK_INTERVAL_MS = 1000
 LIVE_STATS_FRAMES = 30  # ventana de fps y latencia de pose que muestra el visor en vivo
 EXCEPTION_LOG_MIN_INTERVAL_MS = 1000  # como máximo una traza por segundo y tipo en el log
-IMPACTS_READER_STATE = "off"  # lector de impactos: llega en la Tarea 9
+MAX_REJECTED_PER_POLL = 20  # líneas rechazadas que se registran por sondeo (el resto, un solo aviso)
+IMPACTS_READER_STATE = "off"  # estado del lector de impactos cuando no hay lector (`dart_feed=None`)
 HIP_LANDMARK = {"right": 24, "left": 23}  # índices de MediaPipe Pose
 # Hombro, codo, muñeca y cadera del lado de tiro: los que cuentan para la baja confianza.
 ARM_JOINTS = {side: (*ARM_LANDMARKS[side], HIP_LANDMARK[side]) for side in ARM_LANDMARKS}
@@ -150,6 +155,7 @@ class App:
         clock: Callable[[], int] = monotonic_ms,
         sleep: Callable[[float], None] = time.sleep,
         viewer: Viewer | None = None,
+        dart_feed: DartFeed | None = None,
     ):
         self._session = session
         self._capture = capture
@@ -158,6 +164,7 @@ class App:
         self._clock = clock
         self._sleep = sleep
         self._viewer = viewer
+        self._dart_feed = dart_feed
 
         self._cfg = cfg
         self._buffer = RingBuffer(cfg["buffer"]["seconds"])
@@ -174,6 +181,17 @@ class App:
         self._base_header = f"{PLAYER_LABEL} · objetivo: {self._target}"
         self._recorder = Recorder(session)
         self._last_frame_t_ms: int | None = None
+
+        imp = cfg["impacts"]
+        self._matcher = ImpactMatcher(
+            min_ms=imp["match_min_ms"],
+            max_ms=imp["match_max_ms"],
+            usable_sources=imp["usable_position_sources"],
+            target=self._target,
+        )
+        self._impact_poll_ms = imp["poll_ms"]
+        self._last_impact_poll_ms: int | None = None
+        self._impact_errors = ExceptionThrottle()
 
         self._camera = CameraMonitor()
         self._perf = PerfStats()
@@ -216,6 +234,7 @@ class App:
         if item is not None:
             self._handle_frame(*item)
         self._handle_keys()
+        self._poll_impacts(self._clock())
         self._periodic(self._clock())
         self._draw_viewer()  # al final: la retro de un lanzamiento y su log salen antes
         if item is None and self._stop_reason is None:
@@ -249,6 +268,7 @@ class App:
         steps = (
             ("viewer", lambda: self._close_viewer("shutdown")),  # antes de `display.close` (pygame.display.quit)
             ("recording", self._stop_recording),
+            ("impacts", self._close_impacts),
             ("app_stop", lambda: self._session.emit(
                 "diagnostics",
                 "app_stop",
@@ -258,6 +278,8 @@ class App:
                 frame_exceptions_suppressed=self._frame_errors.suppressed,
                 camera_exceptions_total=self._camera_errors.total,
                 camera_exceptions_suppressed=self._camera_errors.suppressed,
+                impact_exceptions_total=self._impact_errors.total,
+                impact_exceptions_suppressed=self._impact_errors.suppressed,
             )),
             ("capture", self._capture.stop),
             ("pose", self._pose.close),
@@ -542,10 +564,11 @@ class App:
         release_to_display_ms = self._clock() - t_release_ms
         self._throw_count = n
         last = window.frames[-1]
+        throw_id = f"{self._session.session_id}-{n:04d}"
         self._session.emit(
             "throws",
             "throw",
-            throw_id=f"{self._session.session_id}-{n:04d}",
+            throw_id=throw_id,
             throw_number=n,
             player_id=PLAYER_ID,
             target=self._target,
@@ -563,16 +586,118 @@ class App:
             suggestion=fb.suggestion,
             label=fb.label,
         )
+        self._matcher.add_throw(throw_id, PLAYER_ID, t_release_ms)
+
+    # --- dardos de scoring/ (spec §14) ---
+
+    def _poll_impacts(self, now: int) -> None:
+        """Sondea el lector como mucho cada `poll_ms`; un fallo se registra y no detiene el bucle."""
+        feed = self._dart_feed
+        if feed is None:
+            return
+        if self._last_impact_poll_ms is not None and now - self._last_impact_poll_ms < self._impact_poll_ms:
+            return
+        self._last_impact_poll_ms = now
+        try:
+            impacts, undone, rejected = feed.poll()
+            for change in feed.session_changes:
+                self._session.emit("diagnostics", "scoring_session_changed", **change)
+            for reason in rejected[:MAX_REJECTED_PER_POLL]:
+                self._session.emit("diagnostics", "impact_line_rejected", reason=reason)
+            if len(rejected) > MAX_REJECTED_PER_POLL:
+                self._session.emit(
+                    "diagnostics", "impact_lines_rejected_omitted", count=len(rejected) - MAX_REJECTED_PER_POLL
+                )
+            self._matcher.add_darts(impacts)
+            self._matcher.undo(undone)
+        except Exception:
+            # Un fallo del lector no apaga el emparejador: los `window_expired` siguen saliendo.
+            self._log_exception(self._impact_errors, "impacts_exception")
+        try:
+            events = self._matcher.resolve(now)
+        except Exception:
+            self._log_exception(self._impact_errors, "impacts_exception")
+            return
+        for event in events:
+            try:
+                self._handle_impact_event(event)
+            except Exception:
+                self._log_exception(self._impact_errors, "impacts_exception")
+
+    def _handle_impact_event(self, ev: ImpactEvent) -> None:
+        """Dibuja (si toca) y después registra, como el resto de rutas (principios §1)."""
+        if ev.kind == "matched":
+            drawn = False
+            if ev.draw:
+                try:
+                    self._display.add_impact(ev.impact)
+                    drawn = True
+                except Exception:
+                    self._log_exception(self._impact_errors, "impacts_exception")
+            self._session.emit(
+                "throws",
+                "throw_impact",
+                throw_id=ev.throw_id,
+                scoring_throw_id=ev.impact.throw_id,
+                impact=asdict(ev.impact),
+                dt_ms=ev.dt_ms,
+                usable_for_reference=ev.usable,
+                distance_to_target_mm=ev.distance_mm,
+                drawn=drawn,
+                reason=None,
+            )
+            if ev.player_mismatch:
+                self._session.emit(
+                    "diagnostics",
+                    "player_mismatch",
+                    throw_id=ev.throw_id,
+                    scoring_throw_id=ev.impact.throw_id,
+                    player_id=ev.player_id,
+                    scoring_player=ev.impact.player,
+                )
+        elif ev.kind == "no_impact":
+            self._emit_no_impact(ev.throw_id, ev.reason)
+        elif ev.kind == "unmatched":
+            fields = asdict(ev.impact)
+            fields["scoring_throw_id"] = fields.pop("throw_id")  # `throw_id` es el de coach en los demás eventos
+            self._session.emit("diagnostics", "impact_unmatched", **fields, age_ms=ev.age_ms)
+        elif ev.kind == "undone":
+            self._session.emit(
+                "diagnostics", "impact_undone", scoring_throw_id=ev.impact_id, matched=ev.matched, throw_id=ev.throw_id
+            )
+
+    def _emit_no_impact(self, throw_id: str, reason: str) -> None:
+        """La última línea `throw_impact` de un `throw_id` es la que vale."""
+        self._session.emit(
+            "throws",
+            "throw_impact",
+            throw_id=throw_id,
+            scoring_throw_id=None,
+            impact=None,
+            dt_ms=None,
+            usable_for_reference=None,
+            distance_to_target_mm=None,
+            drawn=False,
+            reason=reason,
+        )
+
+    def _close_impacts(self) -> None:
+        """Al apagar: los lanzamientos que nunca tuvieron resultado quedan cerrados con `shutdown`."""
+        for throw_id in self._matcher.open_throws():
+            self._emit_no_impact(throw_id, "shutdown")
 
     # --- tareas periódicas ---
 
     def _periodic(self, now: int) -> None:
         if now - self._last_summary_ms >= self._summary_interval_ms:
-            self._session.emit("diagnostics", "perf_summary", **self._perf.summary(now - self._last_summary_ms))
+            self._session.emit("diagnostics", "perf_summary", **self._perf.summary(now - self._last_summary_ms, self._impacts_reader()))
             self._last_summary_ms = now
             self._perf.reset()
         if now - self._last_health_ms >= HEALTH_CHECK_INTERVAL_MS:
             self._check_log_health(now)
+
+    def _impacts_reader(self) -> str:
+        return self._dart_feed.state if self._dart_feed is not None else IMPACTS_READER_STATE
 
     def _check_log_health(self, now: int) -> None:
         self._last_health_ms = now
@@ -604,10 +729,19 @@ def run_loop(
     sleep: Callable[[float], None] = time.sleep,
     max_iterations: int | None = None,
     viewer: Viewer | None = None,
+    dart_feed: DartFeed | None = None,
 ) -> None:
     """Atajo: construye `App` con los componentes dados y lo ejecuta hasta salir."""
     App(
-        cfg, session=session, capture=capture, pose=pose, display=display, clock=clock, sleep=sleep, viewer=viewer
+        cfg,
+        session=session,
+        capture=capture,
+        pose=pose,
+        display=display,
+        clock=clock,
+        sleep=sleep,
+        viewer=viewer,
+        dart_feed=dart_feed,
     ).run(max_iterations)
 
 
@@ -641,7 +775,12 @@ def run(cfg_path: Path) -> None:
             coach_fullscreen=info["fullscreen"],
         )
         # App lee claves del config (p. ej. arm.side): un config mal escrito falla aquí, protegido.
-        app = App(cfg, session=session, capture=capture, pose=pose, display=display, viewer=viewer)
+        dart_feed = DartFeed(
+            resolve_path(cfg_path, cfg["impacts"]["pointer_path"]), pointer_poll_ms=cfg["impacts"]["pointer_poll_ms"]
+        )
+        app = App(
+            cfg, session=session, capture=capture, pose=pose, display=display, viewer=viewer, dart_feed=dart_feed
+        )
     except Exception:
         session.emit("diagnostics", "startup_exception", traceback=traceback.format_exc())
         for close in reversed(built):

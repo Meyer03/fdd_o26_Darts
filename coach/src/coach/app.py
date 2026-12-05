@@ -1,9 +1,10 @@
-"""Bucle principal de coach/ (spec §5): cámara → pose → búfer → Espacio → retro → log.
+"""Bucle principal de coach/ (spec §5): cámara → pose → búfer → detector o Espacio → retro → log.
 
 `run(cfg_path)` construye los componentes reales y delega en `App`, que los recibe
 inyectados (captura, pose, panel, sesión de logs, reloj y espera) para poder probarlo
 sin cámara ni ventana. Los componentes no escriben logs: la app registra sus eventos.
-En esta tarea la retro es fija ("Lanzamiento n registrado"); la evaluación llega después.
+El detector automático y Espacio pasan por la misma ruta (`_register_throw`), marcada con
+`trigger` "auto" o "manual" (principios §6). La retro aún es fija ("Lanzamiento n registrado").
 """
 
 import sys
@@ -17,7 +18,9 @@ import numpy as np
 from coach.buffer import RingBuffer
 from coach.capture import Capture
 from coach.config import config_hash, load_config, resolve_path
+from coach.detector import Detector
 from coach.display import KEY_L, KEY_Q, KEY_R, KEY_SPACE, Display
+from coach.kinematics import ARM_LANDMARKS, smooth_window, speeds
 from coach.logs import Session
 from coach.pose import N_LANDMARKS, PoseEstimator
 from coach.recording import Recorder
@@ -31,8 +34,9 @@ HEALTH_CHECK_INTERVAL_MS = 1000
 EXCEPTION_LOG_MIN_INTERVAL_MS = 1000  # como máximo una traza por segundo y tipo en el log
 IMPACTS_READER_STATE = "off"  # lector de impactos: llega en la Tarea 9
 VISIBILITY = 3  # columna de visibility en landmarks (x, y, z, visibility, presence)
-# Hombro, codo, muñeca y cadera del brazo de tiro (índices de MediaPipe Pose).
-ARM_JOINTS = {"right": (12, 14, 16, 24), "left": (11, 13, 15, 23)}
+HIP_LANDMARK = {"right": 24, "left": 23}  # índices de MediaPipe Pose
+# Hombro, codo, muñeca y cadera del lado de tiro: los que cuentan para la baja confianza.
+ARM_JOINTS = {side: (*ARM_LANDMARKS[side], HIP_LANDMARK[side]) for side in ARM_LANDMARKS}
 
 
 def monotonic_ms() -> int:
@@ -128,8 +132,13 @@ class App:
         self._clock = clock
         self._sleep = sleep
 
+        self._cfg = cfg
         self._buffer = RingBuffer(cfg["buffer"]["seconds"])
+        self._detector = Detector(cfg, cfg["arm"]["side"])
         self._manual_window_ms = round(cfg["detector"]["manual_window_s"] * 1000)
+        self._auto_before_ms = round(cfg["detector"]["window_before_s"] * 1000)
+        self._auto_after_ms = round(cfg["detector"]["window_after_s"] * 1000)
+        self._wrist = ARM_LANDMARKS[cfg["arm"]["side"]][2]
         self._summary_interval_ms = round(cfg["diagnostics"]["summary_interval_s"] * 1000)
         self._min_visibility = cfg["quality"]["min_visibility"]
         self._arm_joints = list(ARM_JOINTS[cfg["arm"]["side"]])
@@ -289,6 +298,7 @@ class App:
         self._perf.add_frame(latency_ms, low_confidence)
         self._last_frame_t_ms = t_capture_ms
         self._recorder.add(sample)
+        self._detect(sample)
 
     def _log_exception(self, throttle: ExceptionThrottle, event: str, **fields) -> None:
         """Llamar dentro de un `except`: escribe la traza si el limitador lo permite."""
@@ -298,7 +308,7 @@ class App:
                 "diagnostics", event, traceback=traceback.format_exc(), suppressed_count=suppressed, **fields
             )
 
-    # --- teclado y disparo manual ---
+    # --- teclado ---
 
     def _handle_keys(self) -> None:
         for key in self._display.poll_keys():
@@ -358,6 +368,27 @@ class App:
             self._recorder.toggle()
             self._announce_recording_stopped()
 
+    # --- disparos: detector automático y Espacio, por la misma ruta ---
+
+    def _detect(self, sample: FrameSample) -> None:
+        peak_ms = self._detector.update(sample)
+        try:
+            if peak_ms is not None:
+                self._auto_trigger(peak_ms)
+        finally:
+            self._emit_detector_changes()  # después del render: primero se muestra, luego se registra
+
+    def _emit_detector_changes(self) -> None:
+        for c in self._detector.changes:
+            fields = {"from": c.from_state, "to": c.to_state, "t_capture_ms": c.t_capture_ms}
+            self._session.emit("diagnostics", "detector_state", **fields)
+
+    def _auto_trigger(self, peak_ms: int) -> None:
+        """Ventana `[pico − window_before_s, pico + window_after_s]`; el pico es uno de sus frames."""
+        frames = self._buffer.window(peak_ms, self._auto_before_ms, self._auto_after_ms)
+        peak_index = next(i for i, f in enumerate(frames) if f.t_capture_ms == peak_ms)
+        self._register_throw(ThrowWindow(frames=frames, peak_index=peak_index, trigger="auto"), t_press_ms=None)
+
     def _manual_trigger(self, t_press_ms: int) -> None:
         frames = self._buffer.window(t_press_ms, self._manual_window_ms, 0)
         alive = self._camera.alive
@@ -372,8 +403,37 @@ class App:
             )
             self._display.show_state("ready" if alive else "camera_lost", self._header())
             return
-        # La Tarea 7 cambia peak_index por el pico de velocidad de la muñeca.
-        window = ThrowWindow(frames=frames, peak_index=len(frames) - 1, trigger="manual")
+        if self._detector.manual(t_press_ms) is None:
+            # Refractario (también tras un disparo automático): el panel no cambia (C4).
+            self._session.emit(
+                "diagnostics",
+                "manual_trigger_ignored",
+                reason="refractory",
+                t_press_ms=t_press_ms,
+                camera_alive=alive,
+            )
+            return
+        try:
+            window = ThrowWindow(frames=frames, peak_index=self._wrist_peak_index(frames), trigger="manual")
+            self._register_throw(window, t_press_ms=t_press_ms)
+        finally:
+            self._emit_detector_changes()
+
+    def _wrist_peak_index(self, frames: tuple[FrameSample, ...]) -> int:
+        """Frame de máxima rapidez de la muñeca en la ventana manual (suavizada como las métricas).
+
+        Sin ninguna rapidez finita (p. ej. sin pose), el último frame. En empate gana el más reciente.
+        """
+        sm = smooth_window(frames, self._cfg)
+        sp = speeds(sm[:, self._wrist], np.array([f.t_capture_ms for f in frames]))[1:]  # [0] no es medida
+        finite = np.flatnonzero(np.isfinite(sp))
+        if finite.size == 0:
+            return len(frames) - 1
+        best = finite[sp[finite] == sp[finite].max()][-1]
+        return int(best) + 1
+
+    def _register_throw(self, window: ThrowWindow, *, t_press_ms: int | None) -> None:
+        """Ruta común de ambos disparos: retro en el panel y después el registro `throw`."""
         t_release_ms = window.frames[window.peak_index].t_capture_ms
         n = self._throw_count + 1
         fb = Feedback(

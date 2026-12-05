@@ -17,8 +17,10 @@ así 5 min a 30 fps caben en un fixture razonable. `load_recording` reconstruye 
 como `null` y vuelven como NaN (las salidas de MediaPipe son finitas).
 
 Una marca `throw_mark` es el `t_capture_ms` del último frame procesado cuando se atendió `L`: queda
-a la altura de la suelta o después (retraso humano de reacción, típicamente cientos de ms). Quien la
-use para el detector debe comparar con una ventana de tolerancia, nunca por igualdad. La marca se
+a la altura de la suelta o después. Con un operador solo (el mismo jugador lanza y pulsa `L`) se
+observó un retraso de 1–2 s (grabación 20261204-104827). Quien la use para el detector debe
+comparar con una ventana asimétrica, nunca por igualdad (ver `replay.py`: pico en
+[marca − max_lag, marca + tolerancia]). La marca se
 escribe de inmediato y los frames van en búfer, así que en el archivo puede aparecer ANTES del bloque
 `frames` que contiene su instante; `load_recording` lo maneja.
 

@@ -17,6 +17,8 @@ aim_still_s = 0.3
 aim_wrist_speed_max = 0.5    # antebrazos/s
 throw_wrist_speed_min = 3.0  # antebrazos/s
 elbow_min_lookback_s = 1.0
+elbow_min_dip_deg = 5.0      # grados que el codo debe cerrarse antes de su mínimo; valor inicial, se ajusta con el conjunto de ajuste (tests/fixtures/tuning/); 0 desactiva el requisito
+elbow_min_rise_deg = 10.0    # grados que el codo debe abrirse sobre su mínimo; valor inicial, se ajusta con el conjunto de ajuste (tests/fixtures/tuning/)
 post_peak_s = 0.5
 refractory_s = 1.0
 window_before_s = 1.0
@@ -25,7 +27,7 @@ manual_window_s = 1.5
 
 [smoothing]
 min_cutoff = 1.0             # Hz (One Euro)
-beta = 0.05
+beta = 0.05                  # en px/s; reajustar si cambia la resolución de captura
 
 [quality]
 min_visibility = 0.5

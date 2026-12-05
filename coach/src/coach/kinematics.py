@@ -13,6 +13,9 @@ from coach.types import FrameSample
 # Cutoff fijo (Hz) del filtro de la derivada, valor sugerido por el artículo.
 D_CUTOFF_HZ = 1.0
 
+# Hombro, codo y muñeca de cada brazo (índices de MediaPipe Pose), en ese orden.
+ARM_LANDMARKS = {"right": (12, 14, 16), "left": (11, 13, 15)}
+
 
 def to_pixels(lm: np.ndarray, w: int, h: int) -> np.ndarray:
     """(..., 33, C>=2) normalizado -> (..., 33, 2) float64 en píxeles. No muta la entrada."""

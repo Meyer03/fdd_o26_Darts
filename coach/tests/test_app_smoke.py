@@ -9,7 +9,10 @@ import pytest
 
 from coach.app import App
 from coach.config import config_hash, load_config
+from coach.detector import Detector
+from coach.kinematics import ARM_LANDMARKS, smooth_window, speeds
 from coach.logs import Session
+from synthetic import synthetic_throw
 
 COACH_DIR = Path(__file__).resolve().parents[1]
 CONFIG_PATH = COACH_DIR / "config.toml"
@@ -72,6 +75,7 @@ class FakePose:
         self.latency_ms = latency_ms
         self.raise_at: set[int] = set()
         self.none_at: set[int] = set()
+        self.script: dict[int, np.ndarray] = {}  # landmarks guionizados por t_ms (secuencias sintéticas)
         self.closed = False
 
     def detect(self, frame, t_ms):
@@ -80,6 +84,8 @@ class FakePose:
             raise RuntimeError(f"pose falló en {t_ms}")
         if t_ms in self.none_at:
             return None
+        if t_ms in self.script:
+            return self.script[t_ms].copy()
         lm = np.full((33, 5), 0.5)
         lm[:, 3] = 0.9  # visibility
         lm[0, 0] = t_ms / 1000.0  # marca para reconocer el frame
@@ -255,13 +261,33 @@ def test_second_throw_numbering(rig):
         rig.frame_step(i * 33)
     rig.display.keys.append("space")
     rig.frame_step(6 * 33)
+    # El refractario (refractory_s) aplica también a Espacio: la segunda pulsación llega después.
+    for i in range(7, 45):
+        rig.frame_step(i * 33)
     rig.display.keys.append("space")
-    rig.frame_step(7 * 33)
+    rig.frame_step(45 * 33)
     rig.app.shutdown("test")
     throws = [r for r in events(rig, "throws") if r["event"] == "throw"]
     assert [t["throw_number"] for t in throws] == [1, 2]
     assert throws[1]["observation"] == "Lanzamiento 2 registrado"
     assert throws[1]["throw_id"].endswith("-0002")
+
+
+def test_second_space_within_refractory_is_ignored(rig):
+    rig.app.start()
+    for i in range(1, 6):
+        rig.frame_step(i * 33)
+    rig.display.keys.append("space")
+    rig.frame_step(6 * 33)
+    n_drawn = len([r for r in rig.record if r[0] in ("show_feedback", "show_state")])
+    rig.display.keys.append("space")
+    rig.frame_step(7 * 33)
+    rig.app.shutdown("test")
+    assert len([r for r in events(rig, "throws") if r["event"] == "throw"]) == 1
+    ignored = [r for r in events(rig) if r["event"] == "manual_trigger_ignored"]
+    assert len(ignored) == 1 and ignored[0]["reason"] == "refractory"
+    # El panel no cambia: la retro del primer lanzamiento sigue a la vista (C4).
+    assert len([r for r in rig.record if r[0] in ("show_feedback", "show_state")]) == n_drawn
 
 
 def test_manual_window_is_last_1_5_s(rig):
@@ -905,3 +931,161 @@ def test_failing_recording_key_emits_recording_exception(rig, key, method):
     if key == "r":
         del rig.app._recorder.toggle  # permite el cierre normal
     rig.app.shutdown("test")
+
+
+# --- detector automático (Tarea 7) ---
+
+
+def feed(rig, frames, until_t=None):
+    """Guioniza la pose con `frames` y procesa cada uno (reloj = su t_capture_ms)."""
+    for f in frames:
+        rig.pose.script[f.t_capture_ms] = f.landmarks
+    for f in frames:
+        if until_t is not None and f.t_capture_ms > until_t:
+            break
+        rig.frame_step(f.t_capture_ms)
+
+
+def reference_run(rig, frames):
+    """Lo que el detector puro da sobre los mismos frames: (picos con su t de entrega, cambios)."""
+    det = Detector(rig.cfg, rig.cfg["arm"]["side"])
+    peaks, changes = [], []
+    for f in frames:
+        p = det.update(f)
+        if p is not None:
+            peaks.append((p, f.t_capture_ms))
+        changes.extend(det.changes)
+    return peaks, changes
+
+
+def test_auto_throw_logged_once_with_auto_window(rig):
+    st = synthetic_throw(jitter_px=1.0, seed=2)
+    (expected_peak, t_detect), = reference_run(rig, st.frames)[0]
+    seen_during_render = []
+
+    def check_not_logged_yet(fb):
+        rig.session.drain()
+        seen_during_render.append([r for r in events(rig, "throws") if r["event"] == "throw"])
+
+    rig.display.on_feedback = check_not_logged_yet
+    rig.app.start()
+    feed(rig, st.frames)
+    rig.app.shutdown("test")
+
+    throws = [r for r in events(rig, "throws") if r["event"] == "throw"]
+    assert len(throws) == 1
+    rec = throws[0]
+    assert rec["trigger"] == "auto"
+    assert rec["t_press_ms"] is None
+    assert rec["t_release_ms"] == expected_peak
+    assert abs(expected_peak - st.peak_t_ms) <= 34
+    before = rig.cfg["detector"]["window_before_s"] * 1000
+    after = rig.cfg["detector"]["window_after_s"] * 1000
+    times = [f["t_capture_ms"] for f in rec["frames"]]
+    lo, hi = expected_peak - before, expected_peak + after
+    assert times == [f.t_capture_ms for f in st.frames if lo <= f.t_capture_ms <= hi]
+    assert times[rec["peak_index"]] == expected_peak
+    # Landmarks crudos, sin tocar.
+    src = {f.t_capture_ms: f.landmarks for f in st.frames}
+    assert np.allclose(np.array(rec["frames"][0]["landmarks"]), src[times[0]])
+    # La retro se dibuja al detectar (post_peak_s después del pico) y se mide tras el render.
+    assert rec["release_to_display_ms"] == t_detect + 7 - expected_peak
+    assert rec["observation"] == "Lanzamiento 1 registrado"
+    assert seen_during_render == [[]]  # primero se dibuja, después se escribe
+    assert len([r for r in rig.record if r[0] == "show_feedback"]) == 1
+
+
+def test_state_changes_reported(rig):
+    st = synthetic_throw()
+    _, expected = reference_run(rig, st.frames)
+    rig.app.start()
+    feed(rig, st.frames)
+    rig.app.shutdown("test")
+    got = [r for r in events(rig) if r["event"] == "detector_state"]
+    assert [(r["from"], r["to"], r["t_capture_ms"]) for r in got] == [
+        (c.from_state, c.to_state, c.t_capture_ms) for c in expected
+    ]
+    assert [(r["from"], r["to"]) for r in got][:4] == [
+        ("rest", "aiming"),
+        ("aiming", "throwing"),
+        ("throwing", "cooldown"),
+        ("cooldown", "rest"),
+    ]
+    assert all(set(r) - COMMON == {"from", "to", "t_capture_ms"} for r in got)
+
+
+def test_space_within_refractory_after_auto_is_ignored(rig):
+    st = synthetic_throw()
+    (_, t_detect), = reference_run(rig, st.frames)[0]
+    rig.app.start()
+    feed(rig, st.frames, until_t=t_detect)
+    drawn = len([r for r in rig.record if r[0] in ("show_feedback", "show_state")])
+    rig.display.keys.append("space")
+    nxt = next(f.t_capture_ms for f in st.frames if f.t_capture_ms > t_detect)
+    rig.frame_step(nxt)
+    rig.app.shutdown("test")
+    throws = [r for r in events(rig, "throws") if r["event"] == "throw"]
+    assert [t["trigger"] for t in throws] == ["auto"]
+    ignored = [r for r in events(rig) if r["event"] == "manual_trigger_ignored"]
+    assert len(ignored) == 1 and ignored[0]["reason"] == "refractory"
+    assert len([r for r in rig.record if r[0] in ("show_feedback", "show_state")]) == drawn
+
+
+def test_space_during_throw_uses_wrist_speed_argmax_and_cancels_auto(rig):
+    st = synthetic_throw(jitter_px=0.5, seed=9)
+    (expected_peak, t_detect), = reference_run(rig, st.frames)[0]
+    t_press = expected_peak + 300  # antes de que el detector entregue el pico (post_peak_s = 0.5 s)
+    rig.app.start()
+    feed(rig, st.frames, until_t=t_press - 1)
+    rig.clock.t = t_press
+    rig.display.keys.append("space")
+    rig.app.step()
+    feed(rig, [f for f in st.frames if f.t_capture_ms >= t_press])
+    rig.app.shutdown("test")
+
+    throws = [r for r in events(rig, "throws") if r["event"] == "throw"]
+    assert len(throws) == 1  # el manual cancela el automático en curso
+    rec = throws[0]
+    assert rec["trigger"] == "manual" and rec["t_press_ms"] == t_press
+    # La pulsación llega antes de procesar el frame capturado en t_press: la ventana acaba en el anterior.
+    window = [f for f in st.frames if t_press - 1500 <= f.t_capture_ms < t_press]
+    assert [f["t_capture_ms"] for f in rec["frames"]] == [f.t_capture_ms for f in window]
+    side = rig.cfg["arm"]["side"]
+    sm = smooth_window(window, rig.cfg)
+    sp = speeds(sm[:, ARM_LANDMARKS[side][2]], np.array([f.t_capture_ms for f in window]))
+    # Misma regla que la app: se ignora [0] (no es medida), máximo entre los finitos, en empate el último.
+    finite = [i for i in range(1, len(sp)) if np.isfinite(sp[i])]
+    best = max(sp[i] for i in finite)
+    assert rec["peak_index"] == max(i for i in finite if sp[i] == best)
+    assert rec["t_release_ms"] == window[rec["peak_index"]].t_capture_ms
+    assert abs(rec["t_release_ms"] - st.peak_t_ms) <= 34
+    changes = [(r["from"], r["to"], r["t_capture_ms"]) for r in events(rig) if r["event"] == "detector_state"]
+    assert ("throwing", "cooldown", t_press) in changes
+
+
+def test_space_with_only_poseless_frames_falls_back_to_last_frame(rig):
+    rig.pose.none_at = {100, 200, 300, 400}
+    rig.app.start()
+    for t in (100, 200, 300):
+        rig.frame_step(t)
+    rig.display.keys.append("space")
+    rig.frame_step(400)
+    rig.app.shutdown("test")
+    rec = [r for r in events(rig, "throws") if r["event"] == "throw"][0]
+    assert rec["peak_index"] == 3 and rec["t_release_ms"] == 400
+
+
+def test_detector_exception_logged_and_loop_continues(rig):
+    def broken_update(sample):
+        raise RuntimeError("detector roto")
+
+    rig.app._detector.update = broken_update
+    rig.app.start()
+    for t in (100, 200, 300):
+        assert rig.frame_step(t) is True
+    rig.display.keys.append("space")
+    assert rig.frame_step(400) is True
+    rig.app.shutdown("test")
+    exc = [r for r in events(rig) if r["event"] == "frame_exception"]
+    assert len(exc) == 1 and "detector roto" in exc[0]["traceback"]
+    assert len([r for r in events(rig, "throws") if r["event"] == "throw"]) == 1

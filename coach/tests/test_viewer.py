@@ -2,6 +2,7 @@
 
 import copy
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -10,11 +11,13 @@ import pytest
 
 from coach.app import App
 from coach.config import load_config
+from coach.feedback import make_feedback
 from coach.kinematics import smooth_window, to_pixels
 from coach.logs import Session
 from coach.metrics import compute_metrics
 from coach.phases import elbow_angles, find_phases
-from coach.types import FrameSample, ThrowWindow
+from coach.rules import evaluate_rules, load_rules
+from coach.types import Feedback, FrameSample, Reference, ThrowWindow
 from coach import viewer as viewer_mod
 from coach.viewer import (
     JOINT_NAMES,
@@ -22,8 +25,11 @@ from coach.viewer import (
     NOTE_COLOR,
     SEEN_COLOR,
     TEXT_COLOR,
+    FeedbackHighlight,
     Viewer,
+    feedback_highlight,
     overlay_lines,
+    viewer_lines,
     overlay_values,
     viewer_position,
 )
@@ -398,6 +404,216 @@ def test_viewer_config_without_viewer_section_defaults_to_every_frame(pg):
 
 def test_config_toml_has_viewer_section():
     assert CFG["viewer"]["max_fps"] == 0
+
+
+# --- resaltado de la retro (tarea 11, R7) ------------------------------------------
+
+
+def fb_of(kind: str, joint: str | None = None, case: str = "E_ok_P_fail", label: str = "Según tus mejores tiros",
+          observation: str = "Tu codo se movió más que en tus mejores tiros",
+          suggestion: str = "Prueba: deja el codo quieto hasta soltar") -> Feedback:
+    return Feedback(kind, observation, suggestion, label, None, joint, None, {}, "hybrid", case, None, (), False, ())
+
+
+@pytest.mark.parametrize("kind", ["rule", "experiment", "deviation", "corrective"])
+@pytest.mark.parametrize("joint,name", [("elbow", "Codo"), ("shoulder", "Hombro")])
+def test_feedback_highlight_joint_kinds(kind, joint, name):
+    hl = feedback_highlight(fb_of(kind, joint))
+    assert hl == FeedbackHighlight(
+        "joint",
+        name,
+        (
+            "Último lanzamiento · E_ok_P_fail",
+            "Según tus mejores tiros",
+            "Tu codo se movió más que en tus mejores tiros",
+            "Prueba: deja el codo quieto hasta soltar",
+        ),
+    )
+
+
+def test_feedback_highlight_joint_kind_without_joint_has_no_ring_but_keeps_lines():
+    hl = feedback_highlight(fb_of("deviation", None))
+    assert hl.ring is None and hl.joint is None and len(hl.lines) == 4
+
+
+def test_feedback_highlight_other_kinds():
+    hl = feedback_highlight(fb_of("consistent", None, case="E_ok_P_ok", observation="Como en tus mejores tiros",
+                                  suggestion="Prueba: repite este mismo lanzamiento"))
+    assert (hl.ring, hl.joint) == ("all", None)
+    hl = feedback_highlight(fb_of("no_eval", None, case="no_eval", label="", suggestion="",
+                                  observation="No pude evaluar este lanzamiento: no veo tu codo"))
+    assert hl == FeedbackHighlight("no_eval", None, ("Último lanzamiento · no_eval",
+                                                     "No pude evaluar este lanzamiento: no veo tu codo"))
+    for kind in ("collecting", "insufficient"):
+        hl = feedback_highlight(fb_of(kind, None, case="general_collecting", label="", suggestion="",
+                                      observation="Lanzamiento 2 registrado. Sin observaciones por ahora"))
+        assert hl.ring is None and hl.joint is None
+        assert hl.lines == ("Último lanzamiento · general_collecting",
+                            "Lanzamiento 2 registrado. Sin observaciones por ahora")
+    assert feedback_highlight(None) == FeedbackHighlight(None, None, ())
+
+
+@pytest.mark.parametrize(
+    "kind,joint,color",
+    [
+        ("deviation", "elbow", viewer_mod.HIGHLIGHT_COLOR),
+        ("rule", "shoulder", viewer_mod.HIGHLIGHT_COLOR),
+        ("consistent", None, SEEN_COLOR),
+        ("no_eval", None, NOTE_COLOR),
+        ("collecting", None, TEXT_COLOR),
+        ("insufficient", None, TEXT_COLOR),
+        ("deviation", None, TEXT_COLOR),  # sin articulación: sin anillo, texto blanco
+    ],
+)
+def test_viewer_lines_feedback_goes_below_overlay_in_ring_color(kind, joint, color):
+    values = _values()
+    hl = feedback_highlight(fb_of(kind, joint, case=kind))
+    overlay = overlay_lines(values, 30.0, 18.0)
+    lines = viewer_lines(values, 30.0, 18.0, hl)
+    assert lines[: len(overlay)] == overlay  # las líneas actuales, intactas y primero
+    assert lines[len(overlay):] == [(text, color) for text in hl.lines]
+    assert len(hl.lines) >= 2
+
+
+def test_viewer_lines_without_feedback_is_the_overlay():
+    values = _values()
+    assert viewer_lines(values, None, None, feedback_highlight(None)) == overlay_lines(values, None, None)
+
+
+def _engine_feedbacks() -> list[Feedback]:
+    """Retros reales del motor (tarea 11) para cada rama, con el `rules.toml` del repo."""
+    rules = load_rules(RULES_PATH)
+    floor = {"elbow_drift": 0.01, "trunk_drift": 0.01, "elbow_min_angle_deg": 1.0, "elbow_drop": 0.02}
+    base = {"elbow_drift": 0.1, "trunk_drift": 0.01, "elbow_min_angle_deg": 60.0, "elbow_drop": 0.0}
+    scale = {"elbow_drift": 0.05, "trunk_drift": 0.02, "elbow_min_angle_deg": 5.0, "elbow_drop": 0.03}
+    out = []
+    for kind, label in (("impacts", "tus mejores tiros"), ("typical", "tu tiro típico"), ("none", "")):
+        ref = Reference(kind, label, ("a",) * (kind != "none"), base if kind != "none" else {},
+                        scale if kind != "none" else {}, None, ())
+        for over in ({}, {"elbow_drop": 0.1}, {"elbow_drift": 0.3}, {"elbow_drop": 0.1, "elbow_drift": 0.3},
+                     {"trunk_drift": 0.03, "elbow_min_angle_deg": 40.0}):
+            m = dict(base, **over)
+            rr = evaluate_rules(m, rules, floor, 2.0)
+            out.append(make_feedback(m, (True, None), ref, [], rr, rules, floor, CFG, throw_number=5))
+        out.append(make_feedback(base, (False, "no veo tu codo"), ref, [], (), rules, floor, CFG, throw_number=5))
+        out.append(make_feedback(base, (True, None), Reference(kind, label, (), base, {}, None, ()), [], (), rules,
+                                 {}, CFG, throw_number=5))
+    return out
+
+
+def test_feedback_highlight_lines_never_use_forbidden_words():
+    feedbacks = _engine_feedbacks()
+    assert {f.kind for f in feedbacks} >= {"no_eval", "collecting", "insufficient", "consistent", "deviation",
+                                           "rule", "experiment", "corrective"}
+    for f in feedbacks:
+        hl = feedback_highlight(f)
+        assert hl.lines[1:] == tuple(t for t in (f.label, f.observation, f.suggestion) if t)  # sin reescribir
+        for text in hl.lines:
+            low = text.lower()
+            words = re.findall(r"\w+", low)
+            assert "error" not in low and "bien" not in words and "mal" not in words, text
+
+
+# Geometría de los tests de ventana: frame 500x500 en 960x540 → escala 1.08, offset x 210.
+HL_LM = {12: (400, 450), 14: (250, 400), 16: (420, 340), 24: (450, 480)}  # lejos del bloque de texto
+
+
+def _window_xy(xy):
+    return (210 + xy[0] * 1.08, xy[1] * 1.08)
+
+
+def _ring_colors(surf, center) -> set[tuple[int, int, int]]:
+    """Colores de un cuadro alrededor de la articulación, fuera de su círculo relleno."""
+    cx, cy = round(center[0]), round(center[1])
+    colors = set()
+    r_out = viewer_mod.RING_RADIUS + 1
+    for dx in range(-r_out, r_out + 1):
+        for dy in range(-r_out, r_out + 1):
+            if dx * dx + dy * dy > (viewer_mod.JOINT_RADIUS + 1) ** 2:
+                colors.add(tuple(surf.get_at((cx + dx, cy + dy)))[:3])
+    return colors
+
+
+def _draw_hl(v, feedback, lm=None, **kw):
+    lm = lm_with(HL_LM, w=500, h=500) if lm is None else lm
+    return v.draw(np.zeros((500, 500, 3), dtype=np.uint8), FrameSample(0, 500, 500, lm), fps=30.0,
+                  pose_latency_ms=5.0, feedback=feedback, **kw)
+
+
+def test_highlight_ring_is_drawn_around_feedback_joint_and_keeps_fill(pg):
+    assert viewer_mod.HIGHLIGHT_COLOR == (255, 210, 0)
+    assert viewer_mod.RING_RADIUS - viewer_mod.RING_WIDTH > viewer_mod.JOINT_RADIUS  # el anillo va por fuera
+    v = make_viewer()
+    v.open()
+    elbow, shoulder = _window_xy(HL_LM[14]), _window_xy(HL_LM[12])
+    _draw_hl(v, None)
+    surf = v._window.get_surface()  # noqa: SLF001
+    assert viewer_mod.HIGHLIGHT_COLOR not in _ring_colors(surf, elbow)
+    assert _draw_hl(v, fb_of("deviation", "elbow"))
+    surf = v._window.get_surface()  # noqa: SLF001
+    assert viewer_mod.HIGHLIGHT_COLOR in _ring_colors(surf, elbow)
+    assert viewer_mod.HIGHLIGHT_COLOR not in _ring_colors(surf, shoulder)
+    assert tuple(surf.get_at((round(elbow[0]), round(elbow[1]))))[:3] == SEEN_COLOR  # relleno: visibilidad
+    v.close()
+
+
+def test_highlight_ring_keeps_red_fill_when_joint_not_seen(pg):
+    v = make_viewer()
+    v.open()
+    lm = lm_with(HL_LM, w=500, h=500)
+    lm[12, 3] = 0.1
+    shoulder = _window_xy(HL_LM[12])
+    _draw_hl(v, fb_of("rule", "shoulder"), lm)
+    surf = v._window.get_surface()  # noqa: SLF001
+    assert tuple(surf.get_at((round(shoulder[0]), round(shoulder[1]))))[:3] == NOT_SEEN_COLOR
+    assert viewer_mod.HIGHLIGHT_COLOR in _ring_colors(surf, shoulder)
+    v.close()
+
+
+@pytest.mark.parametrize("kind,color", [("consistent", SEEN_COLOR), ("no_eval", NOTE_COLOR)])
+def test_highlight_all_joints_ring_color(pg, kind, color):
+    v = make_viewer()
+    v.open()
+    lm = lm_with(HL_LM, w=500, h=500)
+    lm[24, 3] = 0.1  # cadera no se ve: su relleno es rojo y el anillo sigue siendo del color del caso
+    _draw_hl(v, fb_of(kind, None, case=kind), lm)
+    surf = v._window.get_surface()  # noqa: SLF001
+    for idx in (12, 14, 16, 24):
+        assert color in _ring_colors(surf, _window_xy(HL_LM[idx])), idx
+    hip = _window_xy(HL_LM[24])
+    assert tuple(surf.get_at((round(hip[0]), round(hip[1]))))[:3] == NOT_SEEN_COLOR
+    v.close()
+
+
+@pytest.mark.parametrize(
+    "feedback",
+    [None]
+    + [fb_of(k, j) for k in ("rule", "experiment", "deviation", "corrective") for j in ("elbow", "shoulder", None)]
+    + [fb_of(k, None, case=k) for k in ("consistent", "no_eval", "collecting", "insufficient")],
+)
+def test_draw_with_any_feedback_does_not_raise_and_counts_frame(pg, feedback):
+    v = make_viewer()
+    v.open()
+    assert v.draw(frame(), sample_at(0), fps=30.0, pose_latency_ms=5.0, feedback=feedback) is True
+    assert v.draw(frame(), sample_at(33, np.full((33, 5), np.nan)), fps=None, pose_latency_ms=None,
+                  feedback=feedback) is True
+    lm = lm_with(HL_LM, w=500, h=500)
+    lm[14, :2] = np.nan  # la articulación resaltada sin posición: no se dibuja su anillo
+    assert _draw_hl(v, feedback, lm) is True
+    assert v.frames_drawn == 3
+    v.close()
+
+
+def test_draw_without_feedback_is_byte_identical(pg):
+    v = make_viewer()
+    v.open()
+    v.draw(frame(), sample_at(0), fps=30.0, pose_latency_ms=5.0)
+    before = pygame.image.tobytes(v._window.get_surface(), "RGB")  # noqa: SLF001
+    v.draw(frame(), sample_at(0), fps=30.0, pose_latency_ms=5.0, feedback=None)
+    assert pygame.image.tobytes(v._window.get_surface(), "RGB") == before  # noqa: SLF001
+    v.draw(frame(), sample_at(0), fps=30.0, pose_latency_ms=5.0, feedback=fb_of("collecting", None, case="c"))
+    assert pygame.image.tobytes(v._window.get_surface(), "RGB") != before  # noqa: SLF001  (añade líneas)
+    v.close()
 
 
 # --- integración con la app ------------------------------------------------------

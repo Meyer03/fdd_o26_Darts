@@ -278,7 +278,7 @@ Función pura y determinista. Recibe las métricas del lanzamiento, las reglas, 
 | No cumple | No cumple | `corrective` | Tabla de la §10.3 (ver los dos casos abajo) | Según el caso |
 
    Cuando las dos evaluaciones fallan (`corrective`):
-   - **Si coinciden** (la desviación personal es en la misma articulación que la regla, en la dirección "mayor", y no hay conflicto): observación de la regla + sugerencia personal. Etiqueta: "Entrenadores y tus mejores tiros coinciden".
+   - **Si coinciden** (la desviación personal es en la métrica pareja de la regla: R1 con `elbow_drift`, R2 con `trunk_drift`; en la dirección "mayor", y no hay conflicto): observación de la regla + sugerencia personal. Etiqueta: "Entrenadores y tus mejores tiros coinciden".
    - **Si no coinciden o hay conflicto:** gana la desviación personal, porque está ligada a tus resultados. La regla queda registrada como secundaria.
 
 **La regla externa nunca se impone sobre tus mejores tiros.** Todo conflicto se registra (`conflict: true` y la lista de reglas en conflicto) y solo se muestra como experimento.

@@ -4,13 +4,16 @@ No se proyecta: es una herramienta de la laptop. Reutiliza el frame y los landma
 procesó (no abre la cámara ni corre la pose otra vez) y se dibuja en el hilo principal. No toca el
 panel Coach ni escribe logs: la app registra `viewer_opened` y `viewer_closed`.
 
-La parte pura (`overlay_values`, `overlay_lines`, `viewer_position`) no usa pygame y se prueba sin
-ventana. Los números son los de las métricas (`coach.phases`, `coach.kinematics`) sobre landmarks
-CRUDOS de un frame: sin suavizar. El texto visible nunca dice "error", "bien" ni "mal".
+La parte pura (`overlay_values`, `overlay_lines`, `viewer_position`, `feedback_highlight`, `viewer_lines`) no
+usa pygame y se prueba sin ventana. Tras cada lanzamiento, `draw(feedback=...)` resalta la articulación de la retro
+(tarea 11) con el mismo caso y texto que el panel. Los números son los de las métricas (`coach.phases`,
+`coach.kinematics`) sobre landmarks CRUDOS de un frame: sin suavizar. El texto visible nunca dice "error",
+"bien" ni "mal".
 """
 
 import os
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 
@@ -21,7 +24,7 @@ import pygame  # noqa: E402
 from coach.kinematics import ARM_LANDMARKS, HIP_LANDMARKS, VISIBILITY, to_pixels  # noqa: E402
 from coach.metrics import ratio  # noqa: E402  (mismo criterio que `elbow_drop`: nan si falta algo o el brazo mide 0)
 from coach.phases import arm_points, elbow_angles, upper_arm_length  # noqa: E402
-from coach.types import FrameSample  # noqa: E402
+from coach.types import Feedback, FrameSample  # noqa: E402
 
 JOINT_NAMES = ("Hombro", "Codo", "Muñeca", "Cadera")  # orden fijo
 
@@ -32,6 +35,7 @@ NOTE_COLOR = (160, 160, 160)
 BONE_COLOR = (230, 230, 230)
 BACKGROUND = (0, 0, 0)
 TEXT_BACKDROP = (20, 20, 20)
+HIGHLIGHT_COLOR = (255, 210, 0)  # articulación de la última retro
 
 VIEWER_TITLE = "coach · visor"
 VIEWER_SIZE = (960, 540)
@@ -40,6 +44,16 @@ FONT_PX = 30
 JOINT_RADIUS = 7
 BONE_WIDTH = 3
 TEXT_MARGIN = 10
+# Anillo de la retro: de dibujo, no es un umbral. Va por fuera del círculo de la articulación, con un hueco
+# para que el relleno (verde/rojo = se ve / no se ve) siga a la vista.
+RING_WIDTH = 3
+RING_GAP = 2
+RING_RADIUS = JOINT_RADIUS + RING_GAP + RING_WIDTH
+
+FEEDBACK_HEADER = "Último lanzamiento · {case}"
+_FEEDBACK_JOINTS = {"elbow": "Codo", "shoulder": "Hombro"}
+_JOINT_KINDS = ("rule", "experiment", "deviation", "corrective")
+_RING_COLORS = {"joint": HIGHLIGHT_COLOR, "all": SEEN_COLOR, "no_eval": NOTE_COLOR}  # sin anillo: texto blanco
 
 NO_VALUE = "—"
 NO_POSE = "Sin pose"
@@ -126,6 +140,36 @@ def overlay_lines(
     return lines
 
 
+@dataclass(frozen=True)
+class FeedbackHighlight:
+    ring: Literal["joint", "all", "no_eval"] | None  # qué anillo se dibuja
+    joint: str | None  # "Codo" u "Hombro" (de JOINT_NAMES) cuando ring == "joint"
+    lines: tuple[str, ...]  # texto para el visor
+
+
+def feedback_highlight(fb: Feedback | None) -> FeedbackHighlight:
+    """Qué resaltar tras un lanzamiento (spec §11, "Visor en vivo"). Todo sale del `Feedback`: sin umbrales."""
+    if fb is None:
+        return FeedbackHighlight(None, None, ())
+    lines = (FEEDBACK_HEADER.format(case=fb.case), *(t for t in (fb.label, fb.observation, fb.suggestion) if t))
+    if fb.kind in _JOINT_KINDS:
+        joint = _FEEDBACK_JOINTS.get(fb.joint)
+        return FeedbackHighlight("joint" if joint is not None else None, joint, lines)
+    if fb.kind == "consistent":
+        return FeedbackHighlight("all", None, lines)
+    if fb.kind == "no_eval":
+        return FeedbackHighlight("no_eval", None, lines)
+    return FeedbackHighlight(None, None, lines)  # collecting, insufficient
+
+
+def viewer_lines(
+    values: OverlayValues, fps: float | None, pose_latency_ms: float | None, highlight: FeedbackHighlight
+) -> list[tuple[str, tuple[int, int, int]]]:
+    """Texto final del visor: el overlay y, debajo, la retro en el color de su anillo (blanco sin anillo)."""
+    color = _RING_COLORS.get(highlight.ring, TEXT_COLOR)
+    return overlay_lines(values, fps, pose_latency_ms) + [(text, color) for text in highlight.lines]
+
+
 def viewer_position(num_displays: int, coach_display_index: int, coach_fullscreen: bool) -> tuple[tuple[int, int], int]:
     """`(position, display_index)` para `pygame.Window(position=...)`.
 
@@ -191,8 +235,16 @@ class Viewer:
         window.destroy()
         return {"frames_drawn": self.frames_drawn}
 
-    def draw(self, frame: np.ndarray, sample: FrameSample, *, fps: float | None, pose_latency_ms: float | None) -> bool:
-        """Dibuja frame, brazo y números; False si no dibujó (cerrado o límite de fps)."""
+    def draw(
+        self,
+        frame: np.ndarray,
+        sample: FrameSample,
+        *,
+        fps: float | None,
+        pose_latency_ms: float | None,
+        feedback: Feedback | None = None,
+    ) -> bool:
+        """Dibuja frame, brazo, números y la última retro; False si no dibujó (cerrado o límite de fps)."""
         if self._window is None:
             return False
         t = sample.t_capture_ms
@@ -203,7 +255,9 @@ class Viewer:
         scale, ox, oy = self._place_frame(surface, frame, sample)
         values = overlay_values(sample.landmarks, sample.width, sample.height, self._side, self._min_visibility)
         self._draw_arm(surface, values, scale, ox, oy)
-        self._draw_text(surface, overlay_lines(values, fps, pose_latency_ms))
+        highlight = feedback_highlight(feedback)
+        self._draw_rings(surface, values, highlight, scale, ox, oy)
+        self._draw_text(surface, viewer_lines(values, fps, pose_latency_ms, highlight))
         self._window.flip()
         if self._max_fps > 0:
             # Calendario con fase: el promedio es `max_fps` aunque t_capture_ms sea entero, y tras un hueco
@@ -238,11 +292,17 @@ class Viewer:
         return scale, ox, oy
 
     @staticmethod
-    def _draw_arm(surface: pygame.Surface, values: OverlayValues, scale: float, ox: int, oy: int) -> None:
-        pos = {
+    def _joint_positions(
+        values: OverlayValues, scale: float, ox: int, oy: int
+    ) -> dict[str, tuple[float, float] | None]:
+        return {
             j.name: (ox + j.xy_px[0] * scale, oy + j.xy_px[1] * scale) if j.xy_px is not None else None
             for j in values.joints
         }
+
+    @staticmethod
+    def _draw_arm(surface: pygame.Surface, values: OverlayValues, scale: float, ox: int, oy: int) -> None:
+        pos = Viewer._joint_positions(values, scale, ox, oy)
         for a, b in (("Hombro", "Codo"), ("Codo", "Muñeca"), ("Hombro", "Cadera")):
             if pos[a] is not None and pos[b] is not None:
                 pygame.draw.line(surface, BONE_COLOR, pos[a], pos[b], BONE_WIDTH)
@@ -250,6 +310,19 @@ class Viewer:
             if pos[j.name] is not None:
                 color = SEEN_COLOR if j.seen else NOT_SEEN_COLOR
                 pygame.draw.circle(surface, color, pos[j.name], JOINT_RADIUS)
+
+    @staticmethod
+    def _draw_rings(
+        surface: pygame.Surface, values: OverlayValues, highlight: FeedbackHighlight, scale: float, ox: int, oy: int
+    ) -> None:
+        """Anillo alrededor de las articulaciones de la retro; el relleno (visibilidad) no se toca."""
+        if highlight.ring is None:
+            return
+        names = (highlight.joint,) if highlight.ring == "joint" else JOINT_NAMES
+        pos = Viewer._joint_positions(values, scale, ox, oy)
+        for name in names:
+            if pos.get(name) is not None:  # sin posición en este frame: sin anillo
+                pygame.draw.circle(surface, _RING_COLORS[highlight.ring], pos[name], RING_RADIUS, RING_WIDTH)
 
     def _draw_text(self, surface: pygame.Surface, lines: list[tuple[str, tuple[int, int, int]]]) -> None:
         font = self._font

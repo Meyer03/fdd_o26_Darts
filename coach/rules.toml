@@ -1,3 +1,74 @@
-# La Tarea 10 llena la lista de reglas.
+# Reglas técnicas externas de entrenadores (spec §9.1, research.md §12). Versionadas y con fuentes.
+# El umbral NO está aquí: es `noise_floor_multiplier × piso de ruido` (config.toml).
+# `sources` lista solo lo que respalda la regla; la evidencia científica en contra va en `evidence_summary`.
 rules_version = 1
-rules = []
+
+[[rules]]
+id = "R1"
+metric = "elbow_drop"
+direction = "greater"
+status = "active"
+observation = "Tu codo bajó antes de soltar"
+suggestion = "Prueba: mantén el codo a la altura de apuntado hasta que salga el dardo"
+joint = "elbow"
+evidence_summary = "Recomendación común de entrenadores; sin umbral publicado; la evidencia científica no muestra una relación universal con la precisión. Contraevidencia: Tran et al. 2019 no encontró relación del codo con la precisión (https://doi.org/10.1371/journal.pone.0223837)."
+
+  [[rules.sources]]
+  id = "dpc"
+  type = "coach"
+  title = "Darts Performance Centre, Video Analysis Zone"
+  url = "https://globaldarts.de/globalDartsEN/sport/DartsPerformance/DPVA1.html"
+
+  [[rules.sources]]
+  id = "bolo"
+  type = "coach"
+  title = "Burger (Bolo), \"Throwing Errors\""
+  url = "https://pages.cs.wisc.edu/~bolo/darts/throw_errors.html"
+
+  [[rules.sources]]
+  id = "smith"
+  type = "coach"
+  title = "Smith, \"Darts technique: the big 3\", Shot Darts"
+  url = "https://www.shotdarts.com/blog/darts-technique-the-big-3"
+
+[[rules]]
+id = "R2"
+metric = "trunk_drift"
+direction = "greater"
+status = "active"
+observation = "Tu cuerpo se movió durante el lanzamiento"
+suggestion = "Prueba: quédate quieto hasta que el dardo llegue a la diana"
+joint = "shoulder"
+evidence_summary = "Recomendación común de entrenadores; sin umbral publicado; la evidencia científica no muestra una relación universal con la precisión. Contraevidencia: Lohse et al. 2010 encontró mejor precisión con más variabilidad del hombro (https://doi.org/10.1016/j.humov.2010.05.001)."
+
+  [[rules.sources]]
+  id = "speedyhire"
+  type = "coach"
+  title = "Speedyhire Darts, \"How to Throw Darts\""
+  url = "https://speedyhiredarts.com/how-to-throw-darts/"
+
+  [[rules.sources]]
+  id = "bolo"
+  type = "coach"
+  title = "Burger (Bolo), \"Throwing Errors\""
+  url = "https://pages.cs.wisc.edu/~bolo/darts/throw_errors.html"
+
+[[rules]]
+id = "R3"
+metric = "follow_through_angle_deg"
+# R3 es "disputed" y la spec §9.1 no le define condición de activación ("Se activa si: —").
+# `direction` está aquí solo porque el formato la exige. `follow_through_angle_deg` es un
+# ángulo absoluto, así que `evaluated` y `threshold` de R3 en el log no dicen nada sobre
+# el lanzamiento. R3 nunca se activa ni se muestra.
+direction = "greater"
+status = "disputed"
+observation = "Tu brazo no terminó extendido por completo"
+suggestion = "Prueba: termina con el brazo extendido hacia la diana"
+joint = "elbow"
+evidence_summary = "Disputada: Speedyhire recomienda extender el brazo por completo al final, pero Smith dice que importa la consistencia, no la extensión (https://www.shotdarts.com/blog/darts-technique-the-big-3). Se carga y se registra, nunca se muestra."
+
+  [[rules.sources]]
+  id = "speedyhire"
+  type = "coach"
+  title = "Speedyhire Darts, \"How to Throw Darts\""
+  url = "https://speedyhiredarts.com/how-to-throw-darts/"

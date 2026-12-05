@@ -25,6 +25,10 @@ window_before_s = 1.0
 window_after_s = 0.5
 manual_window_s = 1.5
 
+[phases]
+backswing_end_tolerance_deg = 3.0  # grados sobre el mínimo del codo que aún cuentan como codo doblado (el último frame doblado antes de la extensión es el fin del retroceso); valor inicial
+follow_end_tolerance_deg = 2.0  # grados bajo la extensión máxima del codo que ya cuentan como fin del acompañamiento; valor inicial
+
 [smoothing]
 min_cutoff = 1.0             # Hz (One Euro)
 beta = 0.05                  # en px/s; reajustar si cambia la resolución de captura

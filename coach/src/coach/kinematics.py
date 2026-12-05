@@ -16,6 +16,12 @@ D_CUTOFF_HZ = 1.0
 # Hombro, codo y muñeca de cada brazo (índices de MediaPipe Pose), en ese orden.
 ARM_LANDMARKS = {"right": (12, 14, 16), "left": (11, 13, 15)}
 
+# Cadera del mismo lado que el brazo de tiro, y pares de hombros y caderas (izquierda, derecha)
+# para los puntos medios del tronco.
+HIP_LANDMARKS = {"right": 24, "left": 23}
+SHOULDER_LANDMARKS = (11, 12)
+HIPS = (23, 24)
+
 
 def to_pixels(lm: np.ndarray, w: int, h: int) -> np.ndarray:
     """(..., 33, C>=2) normalizado -> (..., 33, 2) float64 en píxeles. No muta la entrada."""

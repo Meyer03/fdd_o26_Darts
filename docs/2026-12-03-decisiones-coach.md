@@ -66,6 +66,59 @@ Decisiones tomadas al implementar (la spec §7 no las fijaba):
 
 **Para el Step 3, mirar primero:** `aim_still_s` y `aim_wrist_speed_max`; `elbow_min_lookback_s` o `elbow_min_dip_deg` por la pausa plegada; y subir `throw_wrist_speed_min` (bajar el brazo da ~2–5 antebrazos/s, un lanzamiento 10–16) como defensa contra falsos positivos.
 
+**Corrección del 2026-12-05 (al mirar las series cuadro por cuadro en la Tarea 8).** De los 10 picos de la fila `aim_still_s = 0,1`, 7 son lanzamientos reales y 3 son **el brazo bajando** unos 0,7 s después de un lanzamiento real que no se detectó (≈ 47,7 s, 52,3 s y 56,8 s). Cuentan como acierto porque caen dentro de la ventana de la marca.
+
+- Bajar el brazo después de lanzar alcanza 8–10 antebrazos/s (un lanzamiento, 10–12): `throw_wrist_speed_min` **no** los separa. La cifra de ~2–5 de arriba vale para bajar el brazo sin haber lanzado.
+- Causa: el lanzamiento real no llegó a APUNTANDO a tiempo, y el brazo extendido del acompañamiento hizo de "apuntado". Si el lanzamiento real se detecta, el refractario cubre la bajada.
+- Candidatos para el Step 3: subir `aim_wrist_speed_max` hacia ~1,0 (en la pausa plegada la muñeca marca 0,5–0,8), y exigir extensión del codo después del pico (real: 144–160°; bajada: 115–139°).
+
+## Fases y métricas
+
+### 2026-12-05 — Definiciones de fases y métricas (plan, Tarea 8)
+
+Las definiciones del plan fallaron con la grabación informal `20261204-104827`. Esa grabación **no es fixture**: se usó para entender por qué fallaban, no para ajustar umbrales. Todo lo de esta sección se revalida con `tests/fixtures/tuning/` (dos jugadores) cuando exista.
+
+**Lo que se vio.** El jugador no tiene un apuntado con el brazo extendido. Sube el brazo doblando el codo (110–130° → ~40° en ~1 s), se queda quieto y doblado 0,2–0,5 s, y extiende en ~6 frames (40° → 150°). Con las definiciones del plan, el mínimo del codo caía en cualquier punto de esa pausa y `aim_end` caía en el frame 0 o en el fondo del retroceso.
+
+**Fases** (`coach/src/coach/phases.py`):
+
+- `release`: pico de rapidez de la muñeca (sin cambio).
+- `backswing_end`: el **último** frame antes de la suelta con ángulo del codo ≤ mínimo + `[phases] backswing_end_tolerance_deg` (clave nueva, 3,0°). Es el inicio de la extensión; el mínimo simple no es estable cuando hay pausa.
+- `aim_end`: el último frame antes de `backswing_end` (dentro de `elbow_min_lookback_s`) con rapidez de muñeca medida menor que `aim_wrist_speed_max`. El frame 0 nunca cuenta: su rapidez es 0 por convención, no por medición. Es "el último instante quieto antes de acelerar", con el brazo doblado o extendido según el estilo.
+- `follow_end`: el primer frame posterior a la suelta con ángulo ≥ máximo − `[phases] follow_end_tolerance_deg` (clave nueva, 2,0°). Con el máximo simple, la duración variaba 126 ms de desviación estándar por puro ruido cuando el brazo se queda extendido.
+- **Sin extensión no hay fases.** Si el codo no se abre al menos `[detector] elbow_min_rise_deg` entre el mínimo y el máximo tras la suelta, el resultado es "no reconocí las fases". Cubre el brazo quieto, el lado mal configurado y `Espacio` sin lanzamiento (C3).
+
+**Métricas** (`coach/src/coach/metrics.py`):
+
+- Las cuatro de intervalo se miden desde `backswing_end`, no desde `aim_end`: `elbow_drift`, `trunk_drift` y `elbow_drop` entre `backswing_end` y `release`; `throw_duration_ms` = `follow_end` − `backswing_end`.
+  - Motivo: `aim_end` significa cosas distintas según el estilo. Un jugador que mezcla estilos daría dos grupos de valores (desplazamiento 0,07 contra 0,003; duración 530 contra 267 ms) sin cambiar su mecánica.
+  - Coste si está mal: volver a `aim_end` es una línea por métrica.
+- `elbow_min_angle_deg` es el mínimo real entre `aim_end` y `release`; `follow_through_angle_deg`, el máximo real desde `release` hasta el fin de la ventana.
+- `elbow_drop` positivo = el codo baja.
+
+**Piso de ruido** (`coach/scripts/noise_floor.py`, sale a `coach/baselines/noise_floor.json`):
+
+- La toma del brazo quieto se corta en pseudo-ventanas del tamaño de una ventana de lanzamiento, con pseudo-fases en N/4, N/2, 3N/4 y N−1. Se evita el primer frame, que sale del filtro sin suavizar.
+- Piso = 1,4826 × mediana(|valor − centro|); centro 0 para los tres desplazamientos y la mediana para los ángulos.
+- `throw_duration_ms`: piso = 2 × el intervalo entre frames (~67 ms a 30 fps). La duración es la resta de dos instantes cuantizados a un frame; la dispersión medida (3–4 ms) no significa nada.
+- **La toma de ruido dura 30 s, no 10 s.** Con 10 s el piso varía un 30–45 % entre tomas; con 30 s, un 15–22 %.
+
+**Evidencia preliminar (no es ajuste).** Los 7 lanzamientos reales de la grabación informal: los 7 obtienen fases y pasan la compuerta de calidad.
+
+| Métrica | Mediana | 1,4826 × MAD |
+|---|---|---|
+| `elbow_drift` | 0,065 | 0,023 |
+| `trunk_drift` | 0,009 | 0,003 |
+| `elbow_drop` | −0,002 | 0,016 |
+| `elbow_min_angle_deg` | 40,8 | 1,2 |
+| `follow_through_angle_deg` | 157,5 | 3,6 |
+| `throw_duration_ms` | 297 | 4,4 |
+
+- La duración ocupa 7–9 frames: toma valores de 33 en 33 ms (232, 297…). Cuidado con cualquier estadística sobre ella en la Tarea 11.
+- Los dos picos de "brazo bajando" que obtienen fases dan `elbow_drift` > 0,55 y duración > 900 ms. No son lanzamientos; se arreglan en el detector (Step 3 de la Tarea 7), no aquí.
+
+**Pendiente:** piso de ruido real (falta `tests/fixtures/noise/arm_still.jsonl`) y revalidar estas definiciones con el conjunto de ajuste.
+
 ## Rulings de la implementación
 
 - `load_config` devuelve el TOML sin resolver rutas; `resolve_path(config_path, value)` resuelve las relativas contra la carpeta del config.

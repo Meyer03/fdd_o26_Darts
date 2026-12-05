@@ -10,6 +10,7 @@ import pytest
 from coach.app import App
 from coach.config import config_hash, load_config
 from coach.detector import Detector
+from coach.feedback import NO_PHASES_REASON, STATE_TEXTS
 from coach.kinematics import ARM_LANDMARKS, smooth_window, speeds
 from coach.logs import Session
 from synthetic import synthetic_throw
@@ -235,8 +236,10 @@ def test_app_smoke(rig):
     assert rec["peak_index"] == len(frames) - 1
     assert rec["t_release_ms"] == frames[-1]["t_capture_ms"]
     assert rec["release_to_display_ms"] == 7  # medido después del render
-    assert rec["kind"] == "collecting"
-    assert rec["observation"] == "Lanzamiento 1 registrado"
+    # La pose fija de FakePose no tiene fases: el pipeline real da `no_eval` con ese motivo.
+    no_phases = STATE_TEXTS["no_eval"].format(motivo=NO_PHASES_REASON)
+    assert rec["kind"] == "no_eval"
+    assert rec["observation"] == no_phases
     assert rec["suggestion"] == "" and rec["label"] == ""
 
     # Render antes del log.
@@ -246,7 +249,7 @@ def test_app_smoke(rig):
     assert i_render < i_log
     assert seen_during_render == [[]]
     fb = rig.record[i_render][1]
-    assert fb.kind == "collecting" and fb.observation == "Lanzamiento 1 registrado"
+    assert fb.kind == "no_eval" and fb.observation == no_phases
 
     diag = [r["event"] for r in events(rig)]
     assert diag[0] == "session_start"
@@ -269,7 +272,7 @@ def test_second_throw_numbering(rig):
     rig.app.shutdown("test")
     throws = [r for r in events(rig, "throws") if r["event"] == "throw"]
     assert [t["throw_number"] for t in throws] == [1, 2]
-    assert throws[1]["observation"] == "Lanzamiento 2 registrado"
+    assert throws[1]["observation"] == STATE_TEXTS["no_eval"].format(motivo=NO_PHASES_REASON)  # pose fija: sin fases
     assert throws[1]["throw_id"].endswith("-0002")
 
 
@@ -1002,7 +1005,8 @@ def test_auto_throw_logged_once_with_auto_window(rig):
     assert np.allclose(np.array(rec["frames"][0]["landmarks"]), src[times[0]])
     # La retro se dibuja al detectar (post_peak_s después del pico) y se mide tras el render.
     assert rec["release_to_display_ms"] == t_detect + 7 - expected_peak
-    assert rec["observation"] == "Lanzamiento 1 registrado"
+    assert rec["kind"] == "collecting"  # lanzamiento válido, todavía sin historial
+    assert rec["observation"] == STATE_TEXTS["collecting"].format(n=1)
     assert seen_during_render == [[]]  # primero se dibuja, después se escribe
     assert len([r for r in rig.record if r[0] == "show_feedback"]) == 1
 

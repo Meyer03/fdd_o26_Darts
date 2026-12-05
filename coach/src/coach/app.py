@@ -4,17 +4,22 @@
 inyectados (captura, pose, panel, sesión de logs, reloj y espera) para poder probarlo
 sin cámara ni ventana. Los componentes no escriben logs: la app registra sus eventos.
 El detector automático y Espacio pasan por la misma ruta (`_register_throw`), marcada con
-`trigger` "auto" o "manual" (principios §6). La retro aún es fija ("Lanzamiento n registrado").
-Los dardos de `scoring/` llegan por `DartFeed` y se emparejan con `ImpactMatcher`: la app solo los
-dibuja y los registra (`throw_impact` en throws, el resto en diagnostics).
+`trigger` "auto" o "manual" (principios §6). Cada lanzamiento se evalúa con el pipeline puro
+`coach.evaluate` contra el historial en memoria del jugador; la línea `throw` lleva todo lo necesario
+para repetir la decisión sin ese historial (spec §12). Las reglas (`rules.toml`) y el piso de ruido
+(`baselines/noise_floor.json`) se cargan al arrancar en `run()` y llegan inyectados.
+Los dardos de `scoring/` llegan por `DartFeed` y se emparejan con `ImpactMatcher`: la app los dibuja,
+los registra (`throw_impact` en throws, el resto en diagnostics) y los anota en el historial.
 """
 
+import json
 import sys
 import time
+import tomllib
 import traceback
 from collections import deque
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
@@ -24,13 +29,16 @@ from coach.buffer import RingBuffer
 from coach.capture import Capture
 from coach.config import config_hash, load_config, resolve_path
 from coach.detector import Detector
-from coach.display import KEY_CLOSE_VIEWER, KEY_L, KEY_Q, KEY_R, KEY_SPACE, KEY_V, Display
+from coach.display import KEY_CLOSE_VIEWER, KEY_G, KEY_L, KEY_Q, KEY_R, KEY_SPACE, KEY_V, Display
+from coach.evaluate import evaluate, reference_metrics
+from coach.feedback import STATE_TEXTS as FEEDBACK_TEXTS
 from coach.impacts import DartFeed, ImpactEvent, ImpactMatcher
 from coach.kinematics import ARM_LANDMARKS, VISIBILITY, smooth_window, speeds
 from coach.logs import Session
 from coach.pose import N_LANDMARKS, PoseEstimator
 from coach.recording import Recorder
-from coach.types import Feedback, FrameSample, ThrowWindow
+from coach.rules import load_rules
+from coach.types import Feedback, FrameSample, Impact, Reference, RuleSet, ThrowRecord, ThrowResult, ThrowWindow
 from coach.viewer import Viewer
 
 PLAYER_ID = "jugador_1"
@@ -45,6 +53,58 @@ IMPACTS_READER_STATE = "off"  # estado del lector de impactos cuando no hay lect
 HIP_LANDMARK = {"right": 24, "left": 23}  # índices de MediaPipe Pose
 # Hombro, codo, muñeca y cadera del lado de tiro: los que cuentan para la baja confianza.
 ARM_JOINTS = {side: (*ARM_LANDMARKS[side], HIP_LANDMARK[side]) for side in ARM_LANDMARKS}
+NOISE_FLOOR_PATH = Path("baselines") / "noise_floor.json"  # relativo a la carpeta del config (Tarea 8)
+EMPTY_RULES = RuleSet(version=0, hash="", rules=())  # sin reglas inyectadas
+EMPTY_REFERENCE = Reference("none", "", (), {}, {}, None, ())  # la de `select_reference` sin historial
+EVALUATION_FAILED_REASON = "no pude procesarlo"  # motivo visible si `evaluate` lanza (nunca "error")
+
+
+def load_noise_floor(path: Path) -> dict[str, float] | None:
+    """Lee el `{métrica: piso}` que escribe `scripts/noise_floor.py`; None si el archivo no existe.
+
+    Lanza `ValueError` con la causa si no se puede leer, no es UTF-8 o JSON válido, la raíz no es un
+    objeto o algún valor no es un número (`bool` no cuenta). Los no finitos (`NaN`, `Infinity`) y las
+    claves desconocidas se conservan: las reglas y la referencia ya tratan un piso no finito como "sin piso".
+    """
+    try:
+        data = Path(path).read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ValueError(f"no se puede leer: {exc}") from exc
+    try:
+        raw = json.loads(data.decode("utf-8"))
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"no es UTF-8 válido: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"no es JSON válido: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"debe ser un objeto {{métrica: piso}} (llegó {type(raw).__name__})")
+    for key, value in raw.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"el piso de '{key}' no es un número (llegó {json.dumps(value)})")
+    return raw
+
+
+def _failed_result() -> ThrowResult:
+    """Resultado de emergencia cuando `evaluate` lanza: se arma a mano, sin `make_feedback` (A3)."""
+    fb = Feedback(
+        kind="no_eval",
+        observation=FEEDBACK_TEXTS["no_eval"].format(motivo=EVALUATION_FAILED_REASON),
+        suggestion="",
+        label="",
+        metric=None,
+        joint=None,
+        target_pose=None,
+        z={},
+        mode=None,
+        case="no_eval",
+        rule_id=None,
+        rules_evaluated=(),
+        conflict=False,
+        conflict_rules=(),
+    )
+    return ThrowResult(None, (False, EVALUATION_FAILED_REASON), None, None, EMPTY_REFERENCE, fb)
 
 
 def monotonic_ms() -> int:
@@ -156,6 +216,8 @@ class App:
         sleep: Callable[[float], None] = time.sleep,
         viewer: Viewer | None = None,
         dart_feed: DartFeed | None = None,
+        rules: RuleSet | None = None,
+        noise_floor: dict | None = None,
     ):
         self._session = session
         self._capture = capture
@@ -181,6 +243,17 @@ class App:
         self._base_header = f"{PLAYER_LABEL} · objetivo: {self._target}"
         self._recorder = Recorder(session)
         self._last_frame_t_ms: int | None = None
+
+        # Evaluación: reglas y piso de ruido (de `run()`), e historial en memoria por jugador.
+        self._rules = rules if rules is not None else EMPTY_RULES
+        self._rules_by_id = {rule.id: rule for rule in self._rules.rules}
+        self._noise_floor = dict(noise_floor) if noise_floor is not None else {}
+        self._player_id = PLAYER_ID  # jugador actual (el cambio de jugador llega con la Tarea 12b)
+        self._history: dict[str, list[ThrowRecord]] = {}  # lanzamientos evaluados, en orden
+        self._record_at: dict[str, tuple[str, int]] = {}  # throw_id → (jugador, posición en su historial)
+        self._throw_numbers: dict[str, int] = {}  # throw_id → throw_number (para la confirmación de G)
+        self._last_feedback: Feedback | None = None  # la última retro mostrada, para el visor
+        self._evaluate_errors = ExceptionThrottle()
 
         imp = cfg["impacts"]
         self._matcher = ImpactMatcher(
@@ -382,6 +455,11 @@ class App:
                     self._manual_trigger(self._clock())
                 except Exception:
                     self._session.emit("diagnostics", "trigger_exception", traceback=traceback.format_exc())
+            elif key == KEY_G:
+                try:
+                    self._mark_good()
+                except Exception:
+                    self._session.emit("diagnostics", "mark_good_exception", traceback=traceback.format_exc())
             elif key in (KEY_R, KEY_L):
                 try:
                     if key == KEY_R:
@@ -422,7 +500,13 @@ class App:
         self._frame_pending = False
         frame, sample, _ = self._last_frame
         try:
-            viewer.draw(frame, sample, fps=self._live.fps(), pose_latency_ms=self._live.pose_latency_ms())
+            viewer.draw(
+                frame,
+                sample,
+                fps=self._live.fps(),
+                pose_latency_ms=self._live.pose_latency_ms(),
+                feedback=self._last_feedback,
+            )
         except Exception:
             self._viewer_failed()
 
@@ -540,37 +624,42 @@ class App:
         return int(best) + 1
 
     def _register_throw(self, window: ThrowWindow, *, t_press_ms: int | None) -> None:
-        """Ruta común de ambos disparos: retro en el panel y después el registro `throw`."""
+        """Ruta común de ambos disparos: evaluar, retro en el panel y después el registro `throw`.
+
+        Orden obligatorio: evaluar → dibujar → medir `release_to_display_ms` → emitir `throw` →
+        historial → emparejador de impactos.
+        """
         t_release_ms = window.frames[window.peak_index].t_capture_ms
         n = self._throw_count + 1
-        fb = Feedback(
-            kind="collecting",
-            observation=f"Lanzamiento {n} registrado",
-            suggestion="",
-            label="",
-            metric=None,
-            joint=None,
-            target_pose=None,
-            z={},
-            mode=None,
-            case=None,
-            rule_id=None,
-            rules_evaluated=(),
-            conflict=False,
-            conflict_rules=(),
-        )
+        player_id = self._player_id
+        throw_id = f"{self._session.session_id}-{n:04d}"
+        history = self._history.setdefault(player_id, [])
+        try:
+            result = evaluate(
+                window, history, self._target, self._noise_floor, self._rules, self._cfg, throw_number=n
+            )
+            # `ThrowResult` no trae las `ref_metrics`: se recalculan igual que dentro de `evaluate`. Es correcto
+            # solo mientras `history` no cambie entre las dos llamadas (se añade al historial más abajo).
+            ref_metrics = reference_metrics(history, result.reference)
+            evaluation_exception = False
+        except Exception:
+            # Fallo de programación: se registra la traza y el lanzamiento cuenta como `no_eval` (A3).
+            self._log_exception(self._evaluate_errors, "evaluate_exception", throw_id=throw_id, throw_number=n)
+            result, ref_metrics, evaluation_exception = _failed_result(), [], True
+        fb = result.feedback
         # Primero se dibuja y después se escribe el log (C1, principios §1).
-        self._display.show_feedback(fb, None, None, None)
+        self._display.show_feedback(fb, result.pose_key, result.reference, None)
+        self._last_feedback = fb
         release_to_display_ms = self._clock() - t_release_ms
         self._throw_count = n
         last = window.frames[-1]
-        throw_id = f"{self._session.session_id}-{n:04d}"
+        rule = self._rules_by_id.get(fb.rule_id) if fb.rule_id is not None else None
         self._session.emit(
             "throws",
             "throw",
             throw_id=throw_id,
             throw_number=n,
-            player_id=PLAYER_ID,
+            player_id=player_id,
             target=self._target,
             trigger=window.trigger,
             config_hash=self._config_hash,
@@ -581,12 +670,70 @@ class App:
             peak_index=window.peak_index,
             t_release_ms=t_release_ms,
             release_to_display_ms=release_to_display_ms,
+            # evaluación
+            phases=result.phases,
+            gate={"ok": bool(result.gate[0]), "reason": result.gate[1]},
+            metrics=result.metrics,
+            pose_key=result.pose_key,
+            # referencia usada, completa, y las métricas de sus tiros en el orden de `throw_ids`
+            reference=result.reference,
+            ref_metrics=ref_metrics,
+            # decisión: por qué se mostró esta retro (spec §12)
+            mode=fb.mode,
+            case=fb.case,
             kind=fb.kind,
+            rules_version=self._rules.version,
+            rules_hash=self._rules.hash,
+            rules_evaluated=fb.rules_evaluated,
+            rule_id=fb.rule_id,
+            conflict=fb.conflict,
+            conflict_rules=fb.conflict_rules,
+            evidence_summary=rule.evidence_summary if rule is not None else None,
+            source_ids=[src.id for src in rule.sources] if rule is not None else [],  # nunca los títulos
+            noise_floor=self._noise_floor,
+            evaluation_exception=evaluation_exception,
+            # resultado mostrado
+            z=fb.z,
             observation=fb.observation,
             suggestion=fb.suggestion,
             label=fb.label,
+            metric=fb.metric,
+            joint=fb.joint,
+            target_pose=fb.target_pose,
         )
-        self._matcher.add_throw(throw_id, PLAYER_ID, t_release_ms)
+        if result.metrics is not None:  # un `no_eval` no entra en el historial
+            history.append(ThrowRecord(throw_id, player_id, result.metrics, result.pose_key, None, False))
+            self._record_at[throw_id] = (player_id, len(history) - 1)
+            self._throw_numbers[throw_id] = n
+        self._matcher.add_throw(throw_id, player_id, t_release_ms)
+
+    # --- G: marcar como bueno el último tiro evaluado del jugador actual ---
+
+    def _mark_good(self) -> None:
+        player_id = self._player_id
+        records = self._history.get(player_id)
+        if not records:
+            self._session.emit("diagnostics", "mark_good_ignored", reason="no_throws", player_id=player_id)
+            return
+        last = records[-1]
+        if last.marked_good:
+            self._session.emit(
+                "diagnostics", "mark_good_ignored", reason="already_marked", player_id=player_id, throw_id=last.throw_id
+            )
+            return
+        records[-1] = replace(last, marked_good=True)
+        # El panel no cambia con G (C4): la confirmación va a la terminal, con timbre, como L.
+        print(f"[coach] tiro {self._throw_numbers[last.throw_id]} marcado como bueno\a", flush=True)
+        self._session.emit("throws", "throw_marked", throw_id=last.throw_id, player_id=player_id, marked_good=True)
+
+    def _set_record_impact(self, throw_id: str, impact: Impact | None) -> None:
+        """El impacto de la última línea `throw_impact` pasa al `ThrowRecord` (un `no_eval` no tiene)."""
+        where = self._record_at.get(throw_id)
+        if where is None:
+            return
+        player_id, i = where
+        records = self._history[player_id]
+        records[i] = replace(records[i], impact=impact)
 
     # --- dardos de scoring/ (spec §14) ---
 
@@ -646,6 +793,7 @@ class App:
                 drawn=drawn,
                 reason=None,
             )
+            self._set_record_impact(ev.throw_id, ev.impact)
             if ev.player_mismatch:
                 self._session.emit(
                     "diagnostics",
@@ -657,6 +805,7 @@ class App:
                 )
         elif ev.kind == "no_impact":
             self._emit_no_impact(ev.throw_id, ev.reason)
+            self._set_record_impact(ev.throw_id, None)  # p. ej. `undone`: el historial ya no usa ese dardo
         elif ev.kind == "unmatched":
             fields = asdict(ev.impact)
             fields["scoring_throw_id"] = fields.pop("throw_id")  # `throw_id` es el de coach en los demás eventos
@@ -730,6 +879,8 @@ def run_loop(
     max_iterations: int | None = None,
     viewer: Viewer | None = None,
     dart_feed: DartFeed | None = None,
+    rules: RuleSet | None = None,
+    noise_floor: dict | None = None,
 ) -> None:
     """Atajo: construye `App` con los componentes dados y lo ejecuta hasta salir."""
     App(
@@ -742,7 +893,47 @@ def run_loop(
         sleep=sleep,
         viewer=viewer,
         dart_feed=dart_feed,
+        rules=rules,
+        noise_floor=noise_floor,
     ).run(max_iterations)
+
+
+class _RulesInvalid(Exception):
+    """`rules.toml` se analiza pero no valida: la app no arranca (Review Focus 6)."""
+
+
+def _rules_invalid_exit(cause: object) -> SystemExit:
+    """Una línea en stderr, sin traza de Python, y la salida con código distinto de 0."""
+    reason = " ".join(str(cause).split())
+    print(f"[coach] rules.toml no es válido: {reason}", file=sys.stderr, flush=True)
+    return SystemExit(1)
+
+
+def _read_noise_floor(session, path: Path) -> dict:
+    """Lee el piso al arrancar y registra `noise_floor_missing`, `noise_floor_invalid` o `noise_floor_loaded`.
+
+    Sin piso utilizable devuelve `{}`: las reglas no se evalúan, pero la app arranca igual.
+    """
+    try:
+        floors = load_noise_floor(path)
+    except ValueError as exc:
+        session.emit("diagnostics", "noise_floor_invalid", path=str(path), reason=str(exc))
+        return {}
+    if floors is None:
+        session.emit("diagnostics", "noise_floor_missing", path=str(path))
+        return {}
+    session.emit("diagnostics", "noise_floor_loaded", path=str(path), noise_floor=floors)
+    return floors
+
+
+def _close_startup(session, built: list) -> None:
+    """Cierra en orden inverso lo ya construido y después la sesión."""
+    for close in reversed(built):
+        try:
+            close()
+        except Exception:
+            session.emit("diagnostics", "shutdown_exception", traceback=traceback.format_exc())
+    session.close()
 
 
 def run(cfg_path: Path) -> None:
@@ -750,9 +941,22 @@ def run(cfg_path: Path) -> None:
     cfg_path = Path(cfg_path).resolve()
     cfg = load_config(cfg_path)
     config_dir = cfg_path.parent
-    session = Session(config_dir / "logs", cfg_path, config_dir / "rules.toml")
+    rules_path = config_dir / "rules.toml"
+    try:
+        session = Session(config_dir / "logs", cfg_path, rules_path)
+    except tomllib.TOMLDecodeError as exc:
+        # `config.toml` ya se analizó arriba: el TOML roto es `rules.toml`. Sin sesión no hay log
+        # donde escribir `rules_invalid` (A2).
+        raise _rules_invalid_exit(exc) from None
     built: list = []
     try:
+        # Las reglas primero: un archivo inválido no llega a abrir cámara, modelo ni panel.
+        try:
+            rules = load_rules(rules_path)
+        except ValueError as exc:  # incluye tomllib.TOMLDecodeError
+            session.emit("diagnostics", "rules_invalid", path=str(rules_path), reason=str(exc))
+            raise _RulesInvalid(str(exc)) from None
+        noise_floor = _read_noise_floor(session, config_dir / NOISE_FLOOR_PATH)
         cam = cfg["camera"]
         capture = Capture(
             cam["index"],
@@ -779,15 +983,21 @@ def run(cfg_path: Path) -> None:
             resolve_path(cfg_path, cfg["impacts"]["pointer_path"]), pointer_poll_ms=cfg["impacts"]["pointer_poll_ms"]
         )
         app = App(
-            cfg, session=session, capture=capture, pose=pose, display=display, viewer=viewer, dart_feed=dart_feed
+            cfg,
+            session=session,
+            capture=capture,
+            pose=pose,
+            display=display,
+            viewer=viewer,
+            dart_feed=dart_feed,
+            rules=rules,
+            noise_floor=noise_floor,
         )
+    except _RulesInvalid as exc:
+        _close_startup(session, built)
+        raise _rules_invalid_exit(exc) from None
     except Exception:
         session.emit("diagnostics", "startup_exception", traceback=traceback.format_exc())
-        for close in reversed(built):
-            try:
-                close()
-            except Exception:
-                session.emit("diagnostics", "shutdown_exception", traceback=traceback.format_exc())
-        session.close()
+        _close_startup(session, built)
         raise
     app.run()

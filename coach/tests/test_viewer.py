@@ -965,9 +965,9 @@ def test_viewer_gets_live_fps_and_latency(real_rig):
     seen = []
     real_draw = r.viewer.draw
 
-    def spy(frame_, sample, *, fps, pose_latency_ms):
+    def spy(frame_, sample, *, fps, pose_latency_ms, feedback=None):
         seen.append((fps, pose_latency_ms))
-        return real_draw(frame_, sample, fps=fps, pose_latency_ms=pose_latency_ms)
+        return real_draw(frame_, sample, fps=fps, pose_latency_ms=pose_latency_ms, feedback=feedback)
 
     r.viewer.draw = spy
     for i in range(5):

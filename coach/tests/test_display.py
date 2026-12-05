@@ -203,6 +203,13 @@ def test_poll_keys_translates_v(disp):
     assert disp.poll_keys() == ["v"]
 
 
+def test_poll_keys_translates_g(disp):
+    import pygame
+
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_g))
+    assert disp.poll_keys() == ["g"]
+
+
 def test_window_close_of_main_window_means_quit(disp):
     import pygame
 
@@ -269,6 +276,7 @@ def test_keys_help_mentions_v_and_is_in_cli_help(capsys):
     from coach.__main__ import main
 
     assert "V visor en vivo" in coach.KEYS_HELP and "Q salir" in coach.KEYS_HELP
+    assert "G marcar el último tiro como bueno" in coach.KEYS_HELP
     with pytest.raises(SystemExit):
         main(["--help"])
     assert coach.KEYS_HELP in " ".join(capsys.readouterr().out.split())

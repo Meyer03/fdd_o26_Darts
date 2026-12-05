@@ -26,6 +26,7 @@ KEY_Q = "q"
 KEY_R = "r"  # grabación on/off
 KEY_L = "l"  # marca de lanzamiento durante la grabación
 KEY_V = "v"  # visor en vivo (segunda ventana) abierto/cerrado
+KEY_G = "g"  # marcar como bueno el último tiro evaluado del jugador actual
 KEY_CLOSE_VIEWER = "close_viewer"  # el operador cerró la ventana del visor (no es una tecla)
 _KEY_MAP = {
     pygame.K_SPACE: KEY_SPACE,
@@ -33,6 +34,7 @@ _KEY_MAP = {
     pygame.K_r: KEY_R,
     pygame.K_l: KEY_L,
     pygame.K_v: KEY_V,
+    pygame.K_g: KEY_G,
 }
 
 # Texto de cada estado: (línea grande, línea pequeña). Sin la palabra "error".

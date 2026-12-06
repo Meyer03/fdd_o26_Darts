@@ -302,6 +302,11 @@ class ImpactMatcher:
         self._used: set[str] = set()
         self._queued: list[ImpactEvent] = []
 
+    def set_target(self, target: str) -> None:
+        """Cambia el objetivo de `distance_mm` (tecla T); lo valida como el constructor (`ValueError`)."""
+        _target_xy(target)  # un objetivo desconocido no cambia el que había
+        self._target = target
+
     def add_throw(self, throw_id: str, player_id: str, t_release_ms: int) -> None:
         self._throws.append(_Throw(throw_id, player_id, t_release_ms))
 

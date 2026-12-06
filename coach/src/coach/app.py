@@ -10,6 +10,8 @@ para repetir la decisión sin ese historial (spec §12). Las reglas (`rules.toml
 (`baselines/noise_floor.json`) se cargan al arrancar en `run()` y llegan inyectados.
 Los dardos de `scoring/` llegan por `DartFeed` y se emparejan con `ImpactMatcher`: la app los dibuja,
 los registra (`throw_impact` en throws, el resto en diagnostics) y los anota en el historial.
+Teclas del panel (spec §9.2 y §11): `1/2/3` jugador, `T` objetivo, `P` pausa, `C` calibración y `B` base
+por jugador (`coach.baselines`). Lo que se ve sin retro lo decide un solo método (`_show_idle`).
 """
 
 import json
@@ -25,14 +27,47 @@ from pathlib import Path
 import numpy as np
 
 import coach
+from coach.baselines import (
+    BASELINE_MIN,
+    BASELINE_TARGET,
+    SETUP_TOLERANCE,
+    BaselineRecording,
+    median_setup,
+    read_baseline,
+    setup_matches,
+    window_setup,
+    write_baseline,
+)
 from coach.buffer import RingBuffer
 from coach.capture import Capture
 from coach.config import config_hash, load_config, resolve_path
 from coach.detector import Detector
-from coach.display import KEY_CLOSE_VIEWER, KEY_G, KEY_L, KEY_Q, KEY_R, KEY_SPACE, KEY_V, Display
+from coach.display import (
+    KEY_1,
+    KEY_2,
+    KEY_3,
+    KEY_B,
+    KEY_C,
+    KEY_CLOSE_VIEWER,
+    KEY_DOWN,
+    KEY_G,
+    KEY_L,
+    KEY_LEFT,
+    KEY_MINUS,
+    KEY_P,
+    KEY_PLUS,
+    KEY_Q,
+    KEY_R,
+    KEY_RIGHT,
+    KEY_SPACE,
+    KEY_T,
+    KEY_UP,
+    KEY_V,
+    Display,
+)
 from coach.evaluate import evaluate, reference_metrics
 from coach.feedback import STATE_TEXTS as FEEDBACK_TEXTS
-from coach.impacts import DartFeed, ImpactEvent, ImpactMatcher
+from coach.impacts import STATE_FOLLOWING, DartFeed, ImpactEvent, ImpactMatcher
 from coach.kinematics import ARM_LANDMARKS, VISIBILITY, smooth_window, speeds
 from coach.logs import Session
 from coach.pose import N_LANDMARKS, PoseEstimator
@@ -41,8 +76,23 @@ from coach.rules import load_rules
 from coach.types import Feedback, FrameSample, Impact, Reference, RuleSet, ThrowRecord, ThrowResult, ThrowWindow
 from coach.viewer import Viewer
 
-PLAYER_ID = "jugador_1"
-PLAYER_LABEL = "JUGADOR 1"
+PLAYER_ID = "jugador_1"  # jugador al arrancar
+PLAYER_KEYS = {KEY_1: "jugador_1", KEY_2: "jugador_2", KEY_3: "invitado"}  # spec §9.2
+PLAYER_LABELS = {"jugador_1": "JUGADOR 1", "jugador_2": "JUGADOR 2", "invitado": "INVITADO"}
+TARGET_CYCLE = {"T20": "bull", "bull": "T19", "T19": "T20"}  # tecla T (spec §9.2)
+CALIBRATION_STEP_PX = 10  # flechas en calibración
+CALIBRATION_SCALE_STEP = 1.05  # + escala por este factor; − por su inverso
+CALIBRATION_NUDGES = {
+    KEY_LEFT: (-CALIBRATION_STEP_PX, 0),
+    KEY_RIGHT: (CALIBRATION_STEP_PX, 0),
+    KEY_UP: (0, -CALIBRATION_STEP_PX),
+    KEY_DOWN: (0, CALIBRATION_STEP_PX),
+}
+CALIBRATION_SCALES = {KEY_PLUS: CALIBRATION_SCALE_STEP, KEY_MINUS: 1 / CALIBRATION_SCALE_STEP}
+# Teclas que no aplican (se registran como `key_ignored` y el panel no cambia).
+IGNORED_WHILE_CALIBRATING = frozenset({KEY_1, KEY_2, KEY_3, KEY_T, KEY_B, KEY_P, KEY_G, KEY_SPACE})
+IGNORED_WHILE_BASELINE = frozenset({KEY_1, KEY_2, KEY_3, KEY_T, KEY_C})
+BASELINES_DIR = Path("baselines")  # relativo a la carpeta del config: `<player_id>.jsonl`
 RECORDING_SUFFIX = " · GRABANDO"
 IDLE_SLEEP_S = 0.002  # espera cuando no hay frame nuevo (evita el bucle ocupado)
 HEALTH_CHECK_INTERVAL_MS = 1000
@@ -218,7 +268,9 @@ class App:
         dart_feed: DartFeed | None = None,
         rules: RuleSet | None = None,
         noise_floor: dict | None = None,
+        baselines_dir: Path | None = None,
     ):
+        """`baselines_dir`: carpeta de las bases por jugador; con None no se cargan ni se guardan y `B` se ignora."""
         self._session = session
         self._capture = capture
         self._pose = pose
@@ -240,7 +292,6 @@ class App:
         self._arm_joints = list(ARM_JOINTS[cfg["arm"]["side"]])
         self._target = cfg["session"]["target"]
         self._config_hash = config_hash(cfg)
-        self._base_header = f"{PLAYER_LABEL} · objetivo: {self._target}"
         self._recorder = Recorder(session)
         self._last_frame_t_ms: int | None = None
 
@@ -248,12 +299,24 @@ class App:
         self._rules = rules if rules is not None else EMPTY_RULES
         self._rules_by_id = {rule.id: rule for rule in self._rules.rules}
         self._noise_floor = dict(noise_floor) if noise_floor is not None else {}
-        self._player_id = PLAYER_ID  # jugador actual (el cambio de jugador llega con la Tarea 12b)
-        self._history: dict[str, list[ThrowRecord]] = {}  # lanzamientos evaluados, en orden
-        self._record_at: dict[str, tuple[str, int]] = {}  # throw_id → (jugador, posición en su historial)
-        self._throw_numbers: dict[str, int] = {}  # throw_id → throw_number (para la confirmación de G)
+        self._player_id = PLAYER_ID  # jugador actual (teclas 1/2/3)
+        # Historial por jugador = base verificada (al principio) + lanzamientos evaluados de la sesión, en orden.
+        self._history: dict[str, list[ThrowRecord]] = {}
+        self._record_at: dict[str, tuple[str, int]] = {}  # throw_id de la sesión → (jugador, posición en su historial)
+        self._throw_numbers: dict[str, int] = {}  # throw_id de la sesión → throw_number (para la confirmación de G)
         self._last_feedback: Feedback | None = None  # la última retro mostrada, para el visor
         self._evaluate_errors = ExceptionThrottle()
+
+        # Panel: pausa, calibración y la retro con mini-diana que está a la vista (para `add_impact`).
+        self._paused = False
+        self._calibrating = False
+        self._board_throw_id: str | None = None  # lanzamiento cuya retro con mini-diana se ve ahora
+
+        # Bases por jugador (spec §9.2): una carga por jugador y sesión, pendiente hasta comprobar el montaje.
+        self._baselines_dir = Path(baselines_dir) if baselines_dir is not None else None
+        self._baseline: BaselineRecording | None = None  # base en curso (tecla B)
+        self._baseline_tried: set[str] = set()  # jugadores cuya base ya se intentó cargar (o se guardó) esta sesión
+        self._pending_baselines: dict[str, tuple[dict, list[ThrowRecord]]] = {}  # jugador → (montaje, registros)
 
         imp = cfg["impacts"]
         self._matcher = ImpactMatcher(
@@ -294,9 +357,10 @@ class App:
             self._session.emit(
                 "diagnostics", "display_fallback", reason=self._display.fallback_reason, display=self._display.info()
             )
-        self._display.show_state("camera_lost", self._header())  # esperando el primer frame
+        self._show_idle()  # esperando el primer frame: `camera_lost`
         self._capture.start()
         print(f"[coach] {coach.KEYS_HELP}", flush=True)
+        self._load_baseline_once(self._player_id)
 
     def step(self) -> bool:
         """Una iteración del bucle; devuelve False cuando hay que salir."""
@@ -381,7 +445,7 @@ class App:
             return
         # Primero se dibuja y después se registra; cada paso protegido para que uno no anule al otro.
         try:
-            self._display.show_state("ready" if self._camera.alive else "camera_lost", self._header())
+            self._show_idle()
         except Exception:
             self._log_exception(self._camera_errors, "camera_exception")
         try:
@@ -446,9 +510,31 @@ class App:
     def _handle_keys(self) -> None:
         for key in self._display.poll_keys():
             if key == KEY_Q:
+                try:
+                    self._cancel_calibration()
+                except Exception:
+                    self._session.emit("diagnostics", "calibration_exception", traceback=traceback.format_exc())
                 self._stop_reason = "quit_key"
                 break
-            if key in (KEY_V, KEY_CLOSE_VIEWER):
+            if self._calibrating and key in IGNORED_WHILE_CALIBRATING:
+                self._ignore_key(key, "calibrating")
+            elif self._baseline is not None and key in IGNORED_WHILE_BASELINE:
+                self._ignore_key(key, "baseline")
+            elif key == KEY_B and self._baselines_dir is None:
+                self._ignore_key(key, "no_baselines_dir")
+            elif key in PLAYER_KEYS:
+                self._guarded("player_exception", self._select_player, PLAYER_KEYS[key])
+            elif key == KEY_T:
+                self._guarded("target_exception", self._cycle_target)
+            elif key == KEY_P:
+                self._guarded("pause_exception", self._toggle_pause)
+            elif key == KEY_C:
+                self._guarded("calibration_exception", self._toggle_calibration)
+            elif key in CALIBRATION_NUDGES or key in CALIBRATION_SCALES:
+                self._guarded("calibration_exception", self._adjust_calibration, key)
+            elif key == KEY_B:
+                self._guarded("baseline_exception", self._baseline_key)
+            elif key in (KEY_V, KEY_CLOSE_VIEWER):
                 self._handle_viewer_key(key)
             elif key == KEY_SPACE:
                 try:
@@ -468,6 +554,13 @@ class App:
                         self._mark_throw()
                 except Exception:
                     self._session.emit("diagnostics", "recording_exception", traceback=traceback.format_exc())
+
+    def _guarded(self, event: str, handler: Callable, *args) -> None:
+        """Manejador de tecla protegido: un fallo deja `event` con la traza y el bucle sigue."""
+        try:
+            handler(*args)
+        except Exception:
+            self._session.emit("diagnostics", event, traceback=traceback.format_exc())
 
     # --- visor en vivo (segunda ventana del operador) ---
 
@@ -520,16 +613,236 @@ class App:
             self._log_exception(self._viewer_close_errors, "viewer_exception")  # el visor queda cerrado igual
         self._session.emit("diagnostics", "viewer_closed", reason="exception", frames_drawn=frames_drawn)
 
+    # --- panel: cabecera y estado en reposo ---
+
+    def _header(self, throw_number: int | None = None) -> str:
+        """`JUGADOR n · objetivo: T20`, más ` · tiro n` en la retro de un lanzamiento y el sufijo de grabación."""
+        header = f"{PLAYER_LABELS[self._player_id]} · objetivo: {self._target.upper()}"
+        if throw_number is not None:
+            header += f" · tiro {throw_number}"
+        return header + (RECORDING_SUFFIX if self._recorder.recording else "")
+
+    @staticmethod
+    def _baseline_text(k: int) -> str:
+        return FEEDBACK_TEXTS["baseline"].format(k=k, n=BASELINE_TARGET)
+
+    def _show_idle(self) -> None:
+        """Lo que se ve cuando no hay retro; el único sitio que lo decide.
+
+        Prioridad: cámara perdida > calibración > pausa > base en curso > listo.
+        """
+        self._board_throw_id = None  # la mini-diana de la última retro deja de verse
+        header = self._header()
+        if not self._camera.alive:
+            self._display.show_state("camera_lost", header)
+        elif self._calibrating:
+            self._display.show_calibration(header)
+        elif self._paused:
+            self._display.show_state("paused", header)
+        elif self._baseline is not None:
+            self._display.show_state("baseline", header, text=self._baseline_text(self._baseline.count))
+        else:
+            self._display.show_state("ready", header)
+
+    def _show_idle_guarded(self, event: str) -> None:
+        """`_show_idle` para los manejadores que cambian de estado: si el panel falla, queda `event` con la traza
+        y el cambio de estado sigue adelante (con su propio evento y lo que venga después)."""
+        try:
+            self._show_idle()
+        except Exception:
+            self._session.emit("diagnostics", event, traceback=traceback.format_exc())
+
+    def _ignore_key(self, key: str, reason: str) -> None:
+        """Tecla que no aplica ahora: queda en diagnostics y el panel no cambia."""
+        self._session.emit("diagnostics", "key_ignored", key=key, reason=reason)
+
+    # --- jugadores y objetivo ---
+
+    def _select_player(self, player_id: str) -> None:
+        """Teclas 1/2/3. El mismo jugador no hace nada; cada jugador conserva su historial."""
+        old = self._player_id
+        if player_id == old:
+            return
+        self._player_id = player_id
+        self._last_feedback = None  # el visor deja de resaltar el tiro del jugador anterior
+        self._show_idle_guarded("player_exception")
+        self._session.emit("diagnostics", "player_changed", **{"from": old, "to": player_id})
+        self._load_baseline_once(player_id)
+
+    def _cycle_target(self) -> None:
+        """Tecla T: T20 → bull → T19 → T20 desde el objetivo actual."""
+        old = self._target
+        new = TARGET_CYCLE[old]
+        self._matcher.set_target(new)  # valida antes de cambiar nada
+        self._target = new
+        self._show_idle_guarded("target_exception")
+        self._session.emit("diagnostics", "target_changed", **{"from": old, "to": new})
+
+    # --- pausa y calibración ---
+
+    def _toggle_pause(self) -> None:
+        """Tecla P. En pausa no se registra ningún lanzamiento (el detector sigue recibiendo frames)."""
+        self._paused = not self._paused
+        self._show_idle_guarded("pause_exception")
+        self._session.emit("diagnostics", "paused" if self._paused else "resumed")
+
+    def _toggle_calibration(self) -> None:
+        """Tecla C: entra en el modo, o guarda `calibration.local.toml` y sale (si guardar falla, sigue en el modo)."""
+        if not self._calibrating:
+            self._calibrating = True
+            self._show_idle_guarded("calibration_exception")
+            self._session.emit("diagnostics", "calibration_started")
+            return
+        path = self._display.save_calibration()
+        self._calibrating = False
+        self._show_idle_guarded("calibration_exception")
+        panel_rect = list(self._display.panel_rect)
+        self._session.emit("diagnostics", "calibration_saved", path=str(path), panel_rect=panel_rect)
+        print(f"[coach] calibración guardada en {path}", flush=True)
+
+    def _adjust_calibration(self, key: str) -> None:
+        """Flechas mueven el panel y `+`/`−` lo escalan; después se redibuja la tarjeta. Fuera del modo, nada."""
+        if not self._calibrating:
+            return
+        if key in CALIBRATION_NUDGES:
+            self._display.nudge_panel(*CALIBRATION_NUDGES[key])
+        else:
+            self._display.scale_panel(CALIBRATION_SCALES[key])
+        self._show_idle()
+
+    def _cancel_calibration(self) -> None:
+        """`Q` en el modo: se sale sin guardar."""
+        if self._calibrating:
+            self._calibrating = False
+            self._session.emit("diagnostics", "calibration_cancelled", reason="quit_key")
+
+    # --- bases por jugador (spec §9.2) ---
+
+    def _load_baseline_once(self, player_id: str) -> None:
+        """Carga la base del jugador UNA vez por sesión; queda pendiente hasta comprobar el montaje."""
+        if self._baselines_dir is None or player_id in self._baseline_tried:
+            return
+        self._baseline_tried.add(player_id)
+        path = self._baselines_dir / f"{player_id}.jsonl"
+        try:
+            loaded = read_baseline(path, player_id)
+        except ValueError as exc:
+            self._session.emit("diagnostics", "baseline_invalid", player_id=player_id, path=str(path), reason=str(exc))
+            return
+        except Exception:
+            self._session.emit("diagnostics", "baseline_exception", traceback=traceback.format_exc())
+            return
+        if loaded is None:
+            return
+        setup, records = loaded
+        self._pending_baselines[player_id] = (setup, records)
+        self._session.emit(
+            "diagnostics", "baseline_loaded", player_id=player_id, path=str(path), throws=len(records), setup=setup
+        )
+
+    def _window_setup(self, window: ThrowWindow, player_id: str, deferred: list[tuple[str, dict]]) -> dict | None:
+        """Montaje de la ventana si hace falta (base pendiente o en curso); None si no o si falla al medir.
+
+        Un fallo al medir se añade a `deferred` (`baseline_exception`): se registra después de dibujar.
+        """
+        if player_id not in self._pending_baselines and self._baseline is None:
+            return None
+        try:
+            return window_setup(window, self._cfg)
+        except Exception:
+            deferred.append(("baseline_exception", {"traceback": traceback.format_exc()}))
+            return None
+
+    def _verify_baseline(self, player_id: str, setup: dict | None) -> list[tuple[str, dict]]:
+        """Compara el montaje con la base pendiente del jugador ANTES de evaluar el lanzamiento.
+
+        Coincide → los registros de la base van al principio del historial. No se pudo medir → sigue
+        pendiente. No coincide → la base se descarta para la sesión. Devuelve los eventos a registrar
+        (después de dibujar, como el resto de rutas).
+        """
+        pending = self._pending_baselines.get(player_id)
+        if pending is None or setup is None:
+            return []
+        base_setup, records = pending
+        match = setup_matches(base_setup, setup)
+        if match is None:
+            return []
+        del self._pending_baselines[player_id]
+        if match:
+            self._prepend_history(player_id, records)
+            return [("baseline_verified", {"player_id": player_id, "throws": len(records)})]
+        return [(
+            "setup_mismatch",
+            {"player_id": player_id, "baseline_setup": base_setup, "current_setup": setup, "tolerance": SETUP_TOLERANCE},
+        )]
+
+    def _prepend_history(self, player_id: str, records: list[ThrowRecord]) -> None:
+        """Pone `records` al principio del historial y corre las posiciones de `_record_at` de ese jugador."""
+        history = self._history.setdefault(player_id, [])
+        history[:0] = records
+        shift = len(records)
+        for throw_id, (pid, i) in self._record_at.items():
+            if pid == player_id:
+                self._record_at[throw_id] = (pid, i + shift)
+
+    def _baseline_key(self) -> None:
+        """Tecla B: empieza una base o la termina (guarda con ≥ 15 tiros, si no se cancela)."""
+        if self._baseline is None:
+            player_id = self._player_id
+            self._pending_baselines.pop(player_id, None)  # la base nueva sustituye a la pendiente de verificar
+            self._baseline = BaselineRecording(player_id)
+            self._show_idle_guarded("baseline_exception")
+            self._session.emit("diagnostics", "baseline_started", player_id=player_id, target_throws=BASELINE_TARGET)
+        else:
+            self._finish_baseline(redraw=True)
+
+    def _finish_baseline(self, *, redraw: bool) -> None:
+        """Cierra la base en curso. Con `redraw` (tecla B) vuelve al estado en reposo; al cerrarse sola en el
+        tiro 20 el panel se queda en "Grabando base 20/20" hasta el siguiente lanzamiento (C4)."""
+        rec, self._baseline = self._baseline, None
+        if redraw:
+            self._show_idle_guarded("baseline_exception")  # un fallo del panel no impide guardar ni cancelar
+        if rec.enough:
+            self._save_baseline(rec)
+            return
+        self._session.emit(
+            "diagnostics", "baseline_cancelled", player_id=rec.player_id, reason="too_few", throws=rec.count
+        )
+        print(f"[coach] base cancelada: {rec.count} tiros, hacen falta {BASELINE_MIN}", flush=True)
+
+    def _save_baseline(self, rec: BaselineRecording) -> None:
+        """Escribe la base con los `ThrowRecord` tal como están ahora en el historial (impacto y marca G incluidos)."""
+        player_id = rec.player_id
+        path = self._baselines_dir / f"{player_id}.jsonl"
+        history = self._history[player_id]
+        records = [history[self._record_at[throw_id][1]] for throw_id in rec.throw_ids]
+        setup = median_setup(rec.setups)
+        replaced = path.exists()
+        try:
+            write_baseline(path, player_id, setup, records)
+        except OSError:
+            self._session.emit("diagnostics", "baseline_exception", traceback=traceback.format_exc())
+            print(f"[coach] no se pudo guardar la base de {PLAYER_LABELS[player_id]} (detalle en diagnostics)",
+                  file=sys.stderr, flush=True)
+            return
+        self._session.emit(
+            "diagnostics",
+            "baseline_saved",
+            player_id=player_id,
+            path=str(path),
+            throws=len(records),
+            setup=setup,
+            replaced=replaced,
+        )
+        print(f"[coach] base de {PLAYER_LABELS[player_id]} guardada: {len(records)} tiros\a", flush=True)
+
     # --- modo grabación ---
 
-    def _header(self) -> str:
-        return self._base_header + (RECORDING_SUFFIX if self._recorder.recording else "")
-
     def _toggle_recording(self) -> None:
-        on = self._recorder.toggle(player_id=PLAYER_ID)
-        self._display.show_state("ready" if self._camera.alive else "camera_lost", self._header())
+        on = self._recorder.toggle(player_id=self._player_id)
+        self._show_idle()
         if on:
-            self._session.emit("diagnostics", "recording_started", player_id=PLAYER_ID)
+            self._session.emit("diagnostics", "recording_started", player_id=self._player_id)
             print("[coach] grabación iniciada (R para detener, L marca un lanzamiento)", flush=True)
         else:
             self._announce_recording_stopped()
@@ -562,12 +875,27 @@ class App:
     # --- disparos: detector automático y Espacio, por la misma ruta ---
 
     def _detect(self, sample: FrameSample) -> None:
-        peak_ms = self._detector.update(sample)
+        peak_ms = self._detector.update(sample)  # también en pausa: el estado del detector no se corrompe
         try:
             if peak_ms is not None:
-                self._auto_trigger(peak_ms)
+                reason = self._no_throws_reason()
+                if reason is None:
+                    self._auto_trigger(peak_ms)
+                else:
+                    # El panel no cambia (C4): el pico se descarta y queda en diagnostics.
+                    self._session.emit(
+                        "diagnostics", "throw_ignored", reason=reason, trigger="auto", t_peak_ms=int(peak_ms)
+                    )
         finally:
             self._emit_detector_changes()  # después del render: primero se muestra, luego se registra
+
+    def _no_throws_reason(self) -> str | None:
+        """En pausa o calibrando no se registra ningún lanzamiento; None si se registran."""
+        if self._calibrating:
+            return "calibrating"
+        if self._paused:
+            return "paused"
+        return None
 
     def _emit_detector_changes(self) -> None:
         for c in self._detector.changes:
@@ -581,8 +909,15 @@ class App:
         self._register_throw(ThrowWindow(frames=frames, peak_index=peak_index, trigger="auto"), t_press_ms=None)
 
     def _manual_trigger(self, t_press_ms: int) -> None:
-        frames = self._buffer.window(t_press_ms, self._manual_window_ms, 0)
         alive = self._camera.alive
+        reason = self._no_throws_reason()
+        if reason is not None:
+            # En pausa (en calibración Espacio ya se ignora como tecla): el panel no cambia y el detector no se toca.
+            self._session.emit(
+                "diagnostics", "manual_trigger_ignored", reason=reason, t_press_ms=t_press_ms, camera_alive=alive
+            )
+            return
+        frames = self._buffer.window(t_press_ms, self._manual_window_ms, 0)
         if not frames:
             reason = "no_frames_in_window" if alive else "camera_not_alive"
             self._session.emit(
@@ -592,7 +927,7 @@ class App:
                 t_press_ms=t_press_ms,
                 camera_alive=alive,
             )
-            self._display.show_state("ready" if alive else "camera_lost", self._header())
+            self._show_idle()
             return
         if self._detector.manual(t_press_ms) is None:
             # Refractario (también tras un disparo automático): el panel no cambia (C4).
@@ -627,13 +962,18 @@ class App:
         """Ruta común de ambos disparos: evaluar, retro en el panel y después el registro `throw`.
 
         Orden obligatorio: evaluar → dibujar → medir `release_to_display_ms` → emitir `throw` →
-        historial → emparejador de impactos.
+        historial → emparejador de impactos. Antes de evaluar se comprueba el montaje si el jugador tiene
+        una base pendiente (spec §9.2). El panel muestra la retro (`feedback`), o en su lugar "Grabando base
+        k/20" (`baseline`) si el tiro cuenta para una base en curso, o el aviso `setup_mismatch`.
         """
         t_release_ms = window.frames[window.peak_index].t_capture_ms
         n = self._throw_count + 1
         player_id = self._player_id
         throw_id = f"{self._session.session_id}-{n:04d}"
         history = self._history.setdefault(player_id, [])
+        baseline_events: list[tuple[str, dict]] = []  # se registran después de dibujar
+        setup = self._window_setup(window, player_id, baseline_events)
+        baseline_events += self._verify_baseline(player_id, setup)  # puede poner la base al principio de `history`
         try:
             result = evaluate(
                 window, history, self._target, self._noise_floor, self._rules, self._cfg, throw_number=n
@@ -647,9 +987,28 @@ class App:
             self._log_exception(self._evaluate_errors, "evaluate_exception", throw_id=throw_id, throw_number=n)
             result, ref_metrics, evaluation_exception = _failed_result(), [], True
         fb = result.feedback
+        recording = self._baseline
+        counted = (
+            recording is not None and recording.player_id == player_id and result.metrics is not None
+            and setup is not None
+        )
         # Primero se dibuja y después se escribe el log (C1, principios §1).
-        self._display.show_feedback(fb, result.pose_key, result.reference, None)
-        self._last_feedback = fb
+        if any(event == "setup_mismatch" for event, _ in baseline_events):
+            panel_state = "setup_mismatch"
+            self._show_throw_state("setup_mismatch")
+        elif counted:
+            panel_state = "baseline"
+            # El texto cuenta este tiro, pero la base no cambia hasta que el tiro está en el historial: si el
+            # panel falla, el tiro no cuenta (ni queda duplicado al reutilizarse su `throw_id`).
+            self._show_throw_state("baseline", text=self._baseline_text(recording.count + 1))
+        else:
+            panel_state = "feedback"
+            board = self._impacts_reader() == STATE_FOLLOWING  # mini-diana solo con `scoring/` corriendo
+            self._display.show_feedback(
+                fb, result.pose_key, result.reference, None, board=board, header=self._header(n)
+            )
+            self._last_feedback = fb
+            self._board_throw_id = throw_id if board else None
         release_to_display_ms = self._clock() - t_release_ms
         self._throw_count = n
         last = window.frames[-1]
@@ -700,19 +1059,35 @@ class App:
             metric=fb.metric,
             joint=fb.joint,
             target_pose=fb.target_pose,
+            # panel: qué mostró de verdad y si el tiro contó para una base en curso
+            panel_state=panel_state,
+            baseline=counted,
         )
         if result.metrics is not None:  # un `no_eval` no entra en el historial
             history.append(ThrowRecord(throw_id, player_id, result.metrics, result.pose_key, None, False))
             self._record_at[throw_id] = (player_id, len(history) - 1)
             self._throw_numbers[throw_id] = n
         self._matcher.add_throw(throw_id, player_id, t_release_ms)
+        if counted:
+            recording.add(throw_id, setup)
+        for event, fields in baseline_events:
+            self._session.emit("diagnostics", event, **fields)
+        if counted and recording.complete:
+            self._finish_baseline(redraw=False)  # el panel se queda en "Grabando base 20/20" (C4)
+
+    def _show_throw_state(self, state: str, *, text: str | None = None) -> None:
+        """Un estado EN LUGAR de la retro de un lanzamiento: el visor no resalta nada y no hay mini-diana."""
+        self._display.show_state(state, self._header(), text=text)
+        self._last_feedback = None
+        self._board_throw_id = None
 
     # --- G: marcar como bueno el último tiro evaluado del jugador actual ---
 
     def _mark_good(self) -> None:
         player_id = self._player_id
         records = self._history.get(player_id)
-        if not records:
+        # Solo tiros de esta sesión: los de una base verificada (al principio del historial) no se marcan.
+        if not records or records[-1].throw_id not in self._throw_numbers:
             self._session.emit("diagnostics", "mark_good_ignored", reason="no_throws", player_id=player_id)
             return
         last = records[-1]
@@ -775,7 +1150,9 @@ class App:
         """Dibuja (si toca) y después registra, como el resto de rutas (principios §1)."""
         if ev.kind == "matched":
             drawn = False
-            if ev.draw:
+            # Solo si la retro de ese lanzamiento, con su mini-diana, sigue a la vista (no "Grabando base k/20",
+            # un aviso, la pausa o la tarjeta de calibración): si no, `add_impact` no dibujaría nada.
+            if ev.draw and self._board_throw_id == ev.throw_id:
                 try:
                     self._display.add_impact(ev.impact)
                     drawn = True
@@ -881,6 +1258,7 @@ def run_loop(
     dart_feed: DartFeed | None = None,
     rules: RuleSet | None = None,
     noise_floor: dict | None = None,
+    baselines_dir: Path | None = None,
 ) -> None:
     """Atajo: construye `App` con los componentes dados y lo ejecuta hasta salir."""
     App(
@@ -895,6 +1273,7 @@ def run_loop(
         dart_feed=dart_feed,
         rules=rules,
         noise_floor=noise_floor,
+        baselines_dir=baselines_dir,
     ).run(max_iterations)
 
 
@@ -992,6 +1371,7 @@ def run(cfg_path: Path) -> None:
             dart_feed=dart_feed,
             rules=rules,
             noise_floor=noise_floor,
+            baselines_dir=config_dir / BASELINES_DIR,
         )
     except _RulesInvalid as exc:
         _close_startup(session, built)

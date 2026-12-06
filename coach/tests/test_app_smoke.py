@@ -97,6 +97,8 @@ class FakePose:
 
 
 class FakeDisplay:
+    """Doble del panel con la API de `coach.display.Display` (Tarea 12b): anota cada llamada y no dibuja."""
+
     def __init__(self, record: list, clock: FakeClock, on_feedback=None):
         self.record = record
         self.clock = clock
@@ -107,21 +109,44 @@ class FakeDisplay:
         self.closed = False
         self.poll_raises_after: int | None = None
         self._polls = 0
+        self.panel_rect = (0, 0, 1280, 720)
+        self.calibration_path = Path("calibration.local.toml")  # solo se devuelve: el doble nunca escribe
+        self.states: list[tuple] = []  # (estado, cabecera, texto) de cada show_state
+        self.feedback_calls: list[dict] = []  # argumentos de cada show_feedback
 
     def info(self):
         return {"fallback": self.fallback, "num_displays": 1, "display_index": 0, "fullscreen": False}
 
-    def show_state(self, state, header):
+    def show_state(self, state, header, *, text=None):
         self.record.append(("show_state", state))
+        self.states.append((state, header, text))
 
-    def show_feedback(self, fb, current, ref, impact):
+    def show_feedback(self, fb, current, ref, impact, *, board=False, header=None):
         self.record.append(("show_feedback", fb))
+        self.feedback_calls.append(
+            {"fb": fb, "current": current, "ref": ref, "impact": impact, "board": board, "header": header}
+        )
         if self.on_feedback:
             self.on_feedback(fb)
         self.clock.t += 7  # el render tarda 7 ms
 
     def add_impact(self, impact):
         self.record.append(("add_impact", impact))
+
+    def show_calibration(self, header):
+        self.record.append(("show_calibration", header))
+
+    def nudge_panel(self, dx, dy):
+        self.record.append(("nudge_panel", dx, dy))
+        x, y, w, h = self.panel_rect
+        self.panel_rect = (x + dx, y + dy, w, h)
+
+    def scale_panel(self, factor):
+        self.record.append(("scale_panel", factor))
+
+    def save_calibration(self):
+        self.record.append(("save_calibration",))
+        return self.calibration_path
 
     def poll_keys(self):
         self._polls += 1

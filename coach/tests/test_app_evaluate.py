@@ -58,6 +58,8 @@ THROW_FIELDS = COMMON | {
     "conflict_rules", "evidence_summary", "source_ids", "noise_floor", "evaluation_exception",
     # resultado
     "z", "observation", "suggestion", "label", "metric", "joint", "target_pose",
+    # panel (Tarea 12b-2): qué mostró de verdad y si el tiro contó para una base en curso
+    "panel_state", "baseline",
 }
 REFERENCE_FIELDS = {"kind", "label", "throw_ids", "median", "scale", "pose_key", "impacts"}
 THROW_GAP_MS = 4000  # un lanzamiento sintético dura ~3,1 s; el detector los separa sin problema
@@ -202,7 +204,7 @@ def test_throw_line_rules_hash_matches_session_start(erig):
 
 def test_show_feedback_receives_pose_key_and_reference(erig):
     calls = []
-    erig.display.show_feedback = lambda fb, current, ref, impact: calls.append((fb, current, ref, impact))
+    erig.display.show_feedback = lambda fb, current, ref, impact, **kw: calls.append((fb, current, ref, impact))
     erig.app.start()
     throw_k(erig, 0)
     erig.app.shutdown("test")

@@ -489,6 +489,21 @@ def test_matcher_distance_and_dt_with_target():
     assert e.dt_ms == 500 and e.distance_mm == pytest.approx(5.0)
 
 
+def test_matcher_set_target_changes_distance_and_validates():
+    m = matcher(target="T20")
+    m.set_target("bull")
+    m.add_throw("c1", "jugador_1", 1000)
+    m.add_darts([impact("a", 1500, x=3.0, y=4.0)])
+    (e,) = m.resolve(1600)
+    assert e.distance_mm == pytest.approx(5.0)  # contra el bull, ya no contra T20
+    with pytest.raises(ValueError):
+        m.set_target("T5")
+    m.add_throw("c2", "jugador_1", 5000)
+    m.add_darts([impact("b", 5500, x=3.0, y=4.0)])
+    (e,) = m.resolve(5600)
+    assert e.distance_mm == pytest.approx(5.0)  # un objetivo desconocido no cambia el que había
+
+
 def test_matcher_open_throws():
     m = matcher()
     m.add_throw("c1", "jugador_1", 1000)

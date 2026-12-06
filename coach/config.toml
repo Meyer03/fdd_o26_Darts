@@ -1,0 +1,75 @@
+# Configuración de coach/. Solo lectura en ejecución; cada cambio se anota en
+# docs/2026-12-03-decisiones-coach.md. Los valores de cámara, búfer, detector,
+# suavizado y calidad son iniciales del implementador (no técnicos).
+
+[camera]
+index = 0                    # iPhone por Continuity Camera en la Mac de Meyer, numeración de OpenCV (1 = FaceTime; ffmpeg numera distinto); puede cambiar con dos iPhones
+width = 1280                 # px
+height = 720                 # px
+lost_after_failed_reads = 30 # lecturas fallidas seguidas antes de dar la cámara por perdida
+reopen_interval_s = 1.0      # segundos entre intentos de reabrir
+
+[buffer]
+seconds = 3.0
+
+[detector]
+aim_still_s = 0.3
+aim_wrist_speed_max = 0.5    # antebrazos/s
+throw_wrist_speed_min = 3.0  # antebrazos/s
+elbow_min_lookback_s = 1.0
+elbow_min_dip_deg = 5.0      # grados que el codo debe cerrarse antes de su mínimo; valor inicial, se ajusta con el conjunto de ajuste (tests/fixtures/tuning/); 0 desactiva el requisito
+elbow_min_rise_deg = 10.0    # grados que el codo debe abrirse sobre su mínimo; valor inicial, se ajusta con el conjunto de ajuste (tests/fixtures/tuning/)
+post_peak_s = 0.5
+refractory_s = 1.0
+window_before_s = 1.0
+window_after_s = 0.5
+manual_window_s = 1.5
+
+[phases]
+backswing_end_tolerance_deg = 3.0  # grados sobre el mínimo del codo que aún cuentan como codo doblado (el último frame doblado antes de la extensión es el fin del retroceso); valor inicial
+follow_end_tolerance_deg = 2.0  # grados bajo la extensión máxima del codo que ya cuentan como fin del acompañamiento; valor inicial
+
+[smoothing]
+min_cutoff = 1.0             # Hz (One Euro)
+beta = 0.05                  # en px/s; reajustar si cambia la resolución de captura
+
+[quality]
+min_visibility = 0.5
+min_frame_fraction = 0.9
+
+[pose]
+model = "models/pose_landmarker_full.task"  # relativo a esta carpeta
+
+[diagnostics]
+summary_interval_s = 5.0
+
+[metrics]
+noise_floor_multiplier = 2.0
+z_threshold = 2.0
+
+[reference]
+top_fraction = 0.30
+min_impacts = 5
+min_marked = 3
+min_history = 3
+
+[impacts]
+pointer_path = "../scoring/logs/current_session.json"  # relativo a esta carpeta
+poll_ms = 100
+pointer_poll_ms = 1000
+match_min_ms = 100
+match_max_ms = 2500
+usable_position_sources = ["detected", "clicked"]
+
+[session]
+target = "T20"
+
+[display]
+font_px = 96
+small_font_px = 40
+
+[arm]
+side = "right"
+
+[viewer]
+max_fps = 0                  # visor en vivo (tecla V): 0 = dibuja cada frame de la cámara; poner 15 si perf_summary baja de ~30 fps con el visor abierto

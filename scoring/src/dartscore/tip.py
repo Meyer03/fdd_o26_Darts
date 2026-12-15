@@ -20,6 +20,8 @@ class TipEstimate:
     v: float
     elongation: float  # largo / ancho medio
     area_px: int
+    axis: tuple[float, float] = (1.0, 0.0)  # eje unitario, de la aleta hacia la punta (día 3)
+    center: tuple[float, float] = (0.0, 0.0)  # media de los píxeles del componente
 
 
 def locate_tip(component: np.ndarray) -> TipEstimate | None:
@@ -30,7 +32,7 @@ def locate_tip(component: np.ndarray) -> TipEstimate | None:
     pts = np.column_stack([xs, ys]).astype(np.float64)
     mean = pts.mean(axis=0)
     if area < 2:
-        return TipEstimate(float(mean[0]), float(mean[1]), 1.0, area)
+        return TipEstimate(float(mean[0]), float(mean[1]), 1.0, area, center=(float(mean[0]), float(mean[1])))
     _, vecs = np.linalg.eigh(np.cov((pts - mean).T))
     axis = vecs[:, -1]
     t = (pts - mean) @ axis
@@ -41,7 +43,10 @@ def locate_tip(component: np.ndarray) -> TipEstimate | None:
     width_high = np.count_nonzero(t >= tmax - band) / band
     if width_low <= width_high:
         sel = pts[t <= tmin + EXTREME_PX]
+        toward_tip = -axis
     else:
         sel = pts[t >= tmax - EXTREME_PX]
+        toward_tip = axis
     u, v = sel.mean(axis=0)
-    return TipEstimate(float(u), float(v), float(length * length / area), area)
+    return TipEstimate(float(u), float(v), float(length * length / area), area,
+                       (float(toward_tip[0]), float(toward_tip[1])), (float(mean[0]), float(mean[1])))

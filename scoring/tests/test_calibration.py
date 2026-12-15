@@ -93,3 +93,41 @@ def test_collinear_points_raise():
 
 def test_load_missing_returns_none(tmp_path):
     assert load_calibration(tmp_path / "x.toml") is None
+
+
+# --- Día 3: dos cámaras ----------------------------------------------------------------------
+
+def _squashed_H(theta_deg, c=math.cos(math.radians(32))):
+    """Cámara sintética que ve la diana encogida por c en la dirección theta (en mm de la diana)."""
+    t = math.radians(theta_deg)
+    u = np.array([math.cos(t), math.sin(t)])
+    squash = np.eye(2) - (1 - c) * np.outer(u, u)
+    pts = []
+    for p in CALIBRATION_POINTS_MM:
+        x, y = squash @ np.array(p)
+        pts.append((800 + 2 * x, 500 - 2 * y))
+    return compute_homography(pts)
+
+
+def test_view_azimuth_follows_squashed_direction():
+    from dartscore.calibration import view_azimuth_deg
+    assert view_azimuth_deg(_squashed_H(90)) == pytest.approx(90, abs=2)
+    assert view_azimuth_deg(_squashed_H(45)) == pytest.approx(45, abs=2)
+
+
+def test_camera_separation():
+    from dartscore.calibration import camera_separation_deg
+    assert camera_separation_deg(_squashed_H(135), _squashed_H(45)) == pytest.approx(90, abs=2)
+    assert camera_separation_deg(_squashed_H(10), _squashed_H(170)) == pytest.approx(20, abs=2)
+    assert camera_separation_deg(_squashed_H(0), _squashed_H(0)) == pytest.approx(0, abs=2)
+
+
+def test_second_calibration_section_keeps_first(tmp_path):
+    p = tmp_path / "settings.local.toml"
+    pts1 = PTS
+    pts2 = [(u + 10.0, v + 5.0) for u, v in PTS]
+    save_calibration(p, pts1, 1920, 1080)
+    save_calibration(p, pts2, 1280, 720, section="calibration_2")
+    assert load_calibration(p) == [tuple(map(float, q)) for q in pts1]
+    assert load_calibration(p, "calibration_2") == pts2
+    assert tomllib.loads(p.read_text())["calibration_2"]["frame_width_px"] == 1280

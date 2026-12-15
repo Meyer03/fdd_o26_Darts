@@ -53,3 +53,41 @@ def load_detection_config(config: dict, settings: dict) -> tuple[DetectionConfig
         raise ValueError(f"Faltan claves en [detection] de config.toml: {missing}")
     merged = {**base, **local}
     return DetectionConfig(**merged), sorted(local)
+
+
+# --- Dos cámaras (día 3): `[fusion]` de config.toml, con sobrescritura por salón ------------------
+
+FUSION_METHODS = ("cam1", "best", "mean", "cross", "cross_checked")
+
+
+@dataclass(frozen=True)
+class FusionConfig:
+    method: str
+    pair_wait_s: float
+    min_camera_separation_deg: float
+    min_cross_deg: float
+    max_cross_shift_mm: float
+    agree_mm: float
+    uncertainty_mm: float
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+_FUSION_KEYS = {f.name for f in fields(FusionConfig)}
+
+
+def load_fusion_config(config: dict, settings: dict) -> tuple[FusionConfig, list[str]]:
+    base = dict(config.get("fusion", {}))
+    local = dict(settings.get("fusion", {}))
+    for origin, values in (("config.toml", base), ("settings.local.toml", local)):
+        unknown = sorted(set(values) - _FUSION_KEYS)
+        if unknown:
+            raise ValueError(f"Claves desconocidas en [fusion] de {origin}: {unknown}")
+    missing = sorted(_FUSION_KEYS - set(base))
+    if missing:
+        raise ValueError(f"Faltan claves en [fusion] de config.toml: {missing}")
+    merged = {**base, **local}
+    if merged["method"] not in FUSION_METHODS:
+        raise ValueError(f"[fusion] method debe ser uno de {FUSION_METHODS}, llegó {merged['method']!r}")
+    return FusionConfig(**merged), sorted(local)

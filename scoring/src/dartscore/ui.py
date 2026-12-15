@@ -1,4 +1,6 @@
-"""Dibujo de la ventana: cámara con anillos y sectores a la izquierda, marcador a la derecha.
+"""Dibujo de la ventana: cámara(s) con anillos y sectores a la izquierda, marcador a la derecha.
+
+Con dos cámaras (día 3) se ven las dos a la vez, lado a lado, cada una recortada a la diana.
 
 OpenCV (fuentes Hershey) no dibuja acentos: los textos en pantalla van sin tildes.
 """
@@ -23,7 +25,7 @@ from dartscore.board import (
     SECTOR_WIDTH_DEG,
     TOP_DEG,
 )
-from dartscore.calibration import board_to_image
+from dartscore.calibration import board_to_image, image_to_board
 
 PANEL_W = 440
 MIN_H = 620
@@ -35,6 +37,8 @@ DEFAULT_CONFIDENCE_LOW = 0.7  # sin config de detección
 RING_RADII_MM = (R_BULL_INNER_MM, R_BULL_OUTER_MM, R_TREBLE_INNER_MM, R_TREBLE_OUTER_MM, R_DOUBLE_INNER_MM, R_DOUBLE_OUTER_MM)
 RING_SAMPLES = 90
 LABEL_RADIUS_MM = 190.0
+VIEW_RADIUS_MM = 280.0  # con dos cámaras, cada vista muestra la diana hasta el anillo centinela
+VIEW_MARGIN_MM = 20.0
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,85 @@ def layout(frame_size: tuple[int, int] | None, display_width_px: int) -> Layout:
     w, h = frame_size
     scale = view_w / w
     return Layout(scale, view_w, int(round(h * scale)))
+
+
+@dataclass(frozen=True)
+class View:
+    """Una cámara en la ventana: su rectángulo `src` del cuadro se dibuja en (x0, y0) con tamaño w×h."""
+    camera: int
+    x0: int
+    y0: int
+    w: int
+    h: int
+    src: tuple[int, int, int, int]  # x0, y0, x1, y1 en px del cuadro de esa cámara
+    scale: float  # px de pantalla por px del cuadro
+    area_w: int = 0  # ancho de toda la zona de cámaras (a su derecha va el marcador); 0 = x0 + w
+
+
+def view_source(H: np.ndarray | None, frame_size: tuple[int, int],
+                margin_mm: float = VIEW_MARGIN_MM) -> tuple[int, int, int, int]:
+    """Parte del cuadro que se muestra: todo sin calibración; con ella, la diana hasta 280 mm + margen."""
+    w, h = frame_size
+    if H is None:
+        return 0, 0, w, h
+    r = VIEW_RADIUS_MM + margin_mm
+    pts = np.array([board_to_image(H, r * math.cos(a), r * math.sin(a))
+                    for a in np.linspace(0, 2 * math.pi, RING_SAMPLES, endpoint=False)])
+    x0, y0 = np.floor(pts.min(axis=0)).astype(int)
+    x1, y1 = np.ceil(pts.max(axis=0)).astype(int)
+    x0, y0, x1, y1 = max(0, int(x0)), max(0, int(y0)), min(w, int(x1)), min(h, int(y1))
+    if x1 - x0 < 2 or y1 - y0 < 2:  # calibración fuera del cuadro: mejor ver todo
+        return 0, 0, w, h
+    return x0, y0, x1, y1
+
+
+def layout2(frame_sizes: list[tuple[int, int] | None], Hs: list[np.ndarray | None],
+            display_width_px: int) -> list[View]:
+    """Vistas de las cámaras. Una cámara: como hoy (cuadro completo). Dos: lado a lado, recortadas."""
+    if len(frame_sizes) == 1:
+        lay = layout(frame_sizes[0], display_width_px)
+        size = frame_sizes[0] or (lay.view_w, lay.view_h)
+        return [View(1, 0, 0, lay.view_w, lay.view_h, (0, 0, size[0], size[1]), lay.scale, lay.view_w)]
+    area = display_width_px - PANEL_W
+    box = area // len(frame_sizes)
+    views = []
+    for i, (size, H) in enumerate(zip(frame_sizes, Hs)):
+        bx = i * box
+        if size is None:
+            views.append(View(i + 1, bx, 0, box, box, (0, 0, box, box), 1.0, area))
+            continue
+        src = view_source(H, size)
+        sw, sh = src[2] - src[0], src[3] - src[1]
+        s = min(box / sw, box / sh)
+        w, h = max(1, int(sw * s)), max(1, int(sh * s))
+        views.append(View(i + 1, bx + (box - w) // 2, (box - h) // 2, w, h, src, s, area))
+    return views
+
+
+def window_to_frame(views: list[View], x: float, y: float) -> tuple[int, float, float] | None:
+    """Clic en la ventana → (cámara, u, v) en px del cuadro de esa cámara; None fuera de las vistas."""
+    for v in views:
+        if v.x0 <= x < v.x0 + v.w and v.y0 <= y < v.y0 + v.h:
+            return v.camera, v.src[0] + (x - v.x0) / v.scale, v.src[1] + (y - v.y0) / v.scale
+    return None
+
+
+def dart_point(ctrl, tip_px_cam1: tuple[float, float], camera: int) -> tuple[float, float] | None:
+    """Dónde se ve en `camera` un dardo guardado en px de la cámara 1 (se pasa por la diana)."""
+    if camera == 1:
+        return tip_px_cam1
+    if ctrl.H is None or getattr(ctrl, "H2", None) is None:
+        return None
+    return board_to_image(ctrl.H2, *image_to_board(ctrl.H, *tip_px_cam1))
+
+
+def display_Hs(ctrl, n_cameras: int) -> list[np.ndarray | None]:
+    """Calibración con que se recorta cada vista; la que se está calibrando se ve completa."""
+    Hs = [ctrl.H, getattr(ctrl, "H2", None)][:n_cameras]
+    if ctrl.calibrating is not None:
+        cam = getattr(ctrl, "calibrating_camera", None)
+        Hs = [None if cam in (None, i + 1) else H for i, H in enumerate(Hs)]
+    return Hs
 
 
 def board_overlay(H: np.ndarray) -> dict:
@@ -77,45 +160,60 @@ def _text(img, s, org, color=WHITE, scale=0.6, thick=1):
     cv2.putText(img, s, (int(org[0]), int(org[1])), FONT, scale, color, thick, cv2.LINE_AA)
 
 
-def _draw_view(canvas, frame, lay: Layout, ctrl, overlay, camera_status: str) -> None:
-    view = canvas[: lay.view_h, : lay.view_w]
+def _draw_view(img, frame, view: View, ctrl, overlay, camera_status: str) -> None:
+    """Dibuja una cámara en `img` (el recorte de la ventana que le toca, de view.w×view.h)."""
+    small = view.w < 600
     if frame is None:
-        view[:] = (40, 40, 40)
-        msg = "Sin camara" if camera_status != "ok" else "Esperando cuadro..."
-        _text(view, msg, (lay.view_w // 2 - 120, lay.view_h // 2), RED, 1.2, 2)
-        _text(view, "Puedes seguir anotando con el teclado", (lay.view_w // 2 - 230, lay.view_h // 2 + 40), WHITE, 0.7)
+        img[:] = (40, 40, 40)
+        name = "Sin camara" if view.camera == 1 else "Sin camara 2"
+        msg = name if camera_status != "ok" else "Esperando cuadro..."
+        _text(img, msg, (12, view.h // 2), RED, 0.8 if small else 1.2, 2)
+        _text(img, "Puedes seguir anotando con el teclado", (12, view.h // 2 + 34), WHITE, 0.45 if small else 0.7)
         return
-    view[:] = cv2.resize(frame, (lay.view_w, lay.view_h), interpolation=cv2.INTER_AREA)
-    s = lay.scale
-    if overlay is not None and ctrl.calibrating is None:
+    x0, y0, x1, y1 = view.src
+    img[:] = cv2.resize(frame[y0:y1, x0:x1], (view.w, view.h), interpolation=cv2.INTER_AREA)
+    s, off = view.scale, np.array([x0, y0], dtype=np.float64)
+
+    def at(p):
+        return (np.asarray(p, dtype=np.float64) - off) * s
+
+    calibrating_here = ctrl.calibrating is not None and getattr(ctrl, "calibrating_camera", None) in (None, view.camera)
+    if overlay is not None and not calibrating_here:
         for pts, closed in overlay["lines"]:
-            cv2.polylines(view, [np.round(pts * s).astype(np.int32)], closed, GREEN, 1, cv2.LINE_AA)
-        for label, (u, v) in overlay["labels"]:
-            _text(view, label, (u * s - 10, v * s + 6), YELLOW, 0.5)
+            cv2.polylines(img, [np.round(at(pts)).astype(np.int32)], closed, GREEN, 1, cv2.LINE_AA)
+        for label, uv in overlay["labels"]:
+            u, v = at(uv)
+            _text(img, label, (u - 10, v + 6), YELLOW, 0.5)
     if ctrl.calibrating is None:
-        _draw_darts(view, ctrl, s)
-    if ctrl.calibrating is not None:
-        for i, (u, v) in enumerate(ctrl.calibrating):
-            cv2.drawMarker(view, (int(u * s), int(v * s)), CYAN, cv2.MARKER_CROSS, 24, 2)
-            _text(view, CALIBRATION_LABELS[i], (u * s + 8, v * s - 8), CYAN, 0.6)
+        _draw_darts(img, ctrl, view, at)
+    elif calibrating_here:
+        if getattr(ctrl, "calibrating_camera", None) == view.camera or len(ctrl.calibrating) == 0:
+            for i, p in enumerate(ctrl.calibrating):
+                u, v = at(p)
+                cv2.drawMarker(img, (int(u), int(v)), CYAN, cv2.MARKER_CROSS, 24, 2)
+                _text(img, CALIBRATION_LABELS[i], (u + 8, v - 8), CYAN, 0.6)
         n = len(ctrl.calibrating)
-        _text(view, f"CALIBRAR: clic en cruce {CALIBRATION_LABELS[n]} ({n + 1}/4)  Esc cancela",
-              (12, 30), CYAN, 0.8, 2)
+        _text(img, f"CALIBRAR: clic en cruce {CALIBRATION_LABELS[n]} ({n + 1}/4)" + ("" if small else "  Esc cancela"),
+              (12, 30), CYAN, 0.55 if small else 0.8, 2)
 
 
-def _draw_darts(view, ctrl, s: float) -> None:
+def _draw_darts(img, ctrl, view: View, at) -> None:
     """Marca cada dardo visible con posición en la imagen: verde (seguro), naranja (revisar), amarillo (seleccionado)."""
     low = ctrl.detection.confidence_low if ctrl.detection else DEFAULT_CONFIDENCE_LOW
     for i in ctrl.visible():
         d = ctrl.inputs[i]
         if d.tip_px is None:
             continue
+        p = dart_point(ctrl, d.tip_px, view.camera)
+        if p is None:
+            continue
         selected = i == ctrl.selected
         conf = d.confidence if d.confidence is not None else 1.0
         color = YELLOW if selected else (GREEN if conf >= low else ORANGE)
-        c = (int(d.tip_px[0] * s), int(d.tip_px[1] * s))
-        cv2.circle(view, c, DART_MARK_RADIUS_PX, color, 3 if selected else 2, cv2.LINE_AA)
-        _text(view, ctrl.records[i]["sector"], (c[0] + 12, c[1] - 10), color, 0.6, 2 if selected else 1)
+        u, v = at(p)
+        c = (int(u), int(v))
+        cv2.circle(img, c, DART_MARK_RADIUS_PX, color, 3 if selected else 2, cv2.LINE_AA)
+        _text(img, ctrl.records[i]["sector"], (c[0] + 12, c[1] - 10), color, 0.6, 2 if selected else 1)
 
 
 def _draw_panel(canvas, x0: int, ctrl, info: dict) -> None:
@@ -155,10 +253,16 @@ def _draw_panel(canvas, x0: int, ctrl, info: dict) -> None:
     for line in _wrap(ctrl.message, 38):
         _text(canvas, line, (x0 + 20, y), RED if ctrl.message_is_error else GREEN, 0.55)
         y += 24
-    yb = MIN_H - 156
-    for line in (f"Camara: {info.get('camera', '-')}", f"Diana: {info.get('board', 'sin calibrar')}",
-                 "Enter anotar | Borrar: letra o deshacer", "Tab elegir | A alternativa | R recoger",
-                 "K calibrar | N nueva | Esc x2 salir"):
+    cams = [f"Camara: {info.get('camera', '-')}", f"Diana: {info.get('board', 'sin calibrar')}"]
+    if "camera2" in info:
+        cams = [f"cam 1: {info.get('camera', '-')}", f"  {info.get('board', 'sin calibrar')}",
+                f"cam 2: {info['camera2']}", f"  {info.get('board2', 'sin calibrar')}"]
+        if info.get("separation"):
+            cams.append(f"separacion: {info['separation']}")
+    lines = cams + ["Enter anotar | Borrar: letra o deshacer", "Tab elegir | A alternativa | R recoger",
+                    "K calibrar | N nueva | Esc x2 salir"]
+    yb = MIN_H - 26 * len(lines) + 4
+    for line in lines:
         _text(canvas, line, (x0 + 20, yb), GRAY, 0.5)
         yb += 26
 
@@ -174,9 +278,20 @@ def _wrap(text: str, width: int) -> list[str]:
     return lines + ([cur] if cur else [])
 
 
-def render(frame, ctrl, lay: Layout, overlay, camera_status: str, info: dict) -> np.ndarray:
-    h = max(lay.view_h, MIN_H)
-    canvas = np.zeros((h, lay.view_w + PANEL_W, 3), dtype=np.uint8)
-    _draw_view(canvas, frame, lay, ctrl, overlay, camera_status)
-    _draw_panel(canvas, lay.view_w, ctrl, info)
+def render_views(frames: list, ctrl, views: list[View], overlays: list, statuses: list[str],
+                 info: dict) -> np.ndarray:
+    """Ventana completa con una o dos cámaras (día 3) y el marcador a la derecha."""
+    left = max(max(v.area_w, v.x0 + v.w) for v in views)
+    h = max(max(v.y0 + v.h for v in views), MIN_H)
+    canvas = np.zeros((h, left + PANEL_W, 3), dtype=np.uint8)
+    for frame, view, overlay, status in zip(frames, views, overlays, statuses):
+        _draw_view(canvas[view.y0:view.y0 + view.h, view.x0:view.x0 + view.w], frame, view, ctrl, overlay, status)
+    _draw_panel(canvas, left, ctrl, info)
     return canvas
+
+
+def render(frame, ctrl, lay: Layout, overlay, camera_status: str, info: dict) -> np.ndarray:
+    """Una sola cámara, como hasta el día 2."""
+    size = (frame.shape[1], frame.shape[0]) if frame is not None else (lay.view_w, lay.view_h)
+    view = View(1, 0, 0, lay.view_w, lay.view_h, (0, 0, size[0], size[1]), lay.scale, lay.view_w)
+    return render_views([frame], ctrl, [view], [overlay], [camera_status], info)

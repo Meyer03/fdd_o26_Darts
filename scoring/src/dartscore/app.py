@@ -22,11 +22,11 @@ import numpy as np
 from dartscore import __version__
 from dartscore.camera import CameraThread
 from dartscore.controller import Controller
-from dartscore.detection_config import load_detection_config
+from dartscore.detection_config import load_detection_config, load_fusion_config
 from dartscore.eventlog import EventLog, new_session_id, write_current_session
 from dartscore.fixtures import CaptureWriter
 from dartscore.proposal import propose
-from dartscore.ui import board_overlay, layout, render
+from dartscore.ui import board_overlay, display_Hs, layout2, render_views, window_to_frame
 from dartscore.vision import board_geometry, crop_bgr, crop_gray
 from dartscore.watcher import BoardWatcher, DartLanded, Rejected, Takeout
 
@@ -42,6 +42,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="dartscore", description="Marcador de 501 con cámara fija.")
     ap.add_argument("--players", type=int, default=1, help="número de jugadores (1–8)")
     ap.add_argument("--camera", type=int, default=None, help="índice de cámara (por defecto, settings.local.toml o 0)")
+    ap.add_argument("--camera2", type=int, default=None,
+                    help="índice de la segunda cámara de la diana (por defecto, settings.local.toml [camera_2] o ninguna)")
     ap.add_argument("--capture", action="store_true",
                     help="guarda recortes de la diana en logs/<sesión>/captures/ para casos fijos (sin imágenes por defecto)")
     args = ap.parse_args(argv)
@@ -56,7 +58,9 @@ def main(argv: list[str] | None = None) -> int:
     config = tomllib.loads(config_bytes.decode())
     settings = tomllib.loads(SETTINGS_PATH.read_text()) if SETTINGS_PATH.exists() else {}
     camera_index = args.camera if args.camera is not None else settings.get("camera", {}).get("index", 0)
+    camera2_index = args.camera2 if args.camera2 is not None else settings.get("camera_2", {}).get("index")
     det_cfg, det_overrides = load_detection_config(config, settings)
+    fus_cfg, fus_overrides = load_fusion_config(config, settings)
 
     session_id = new_session_id(datetime.now())
     session_dir = LOGS_DIR / session_id
@@ -69,29 +73,42 @@ def main(argv: list[str] | None = None) -> int:
               opencv_version=cv2.__version__, numpy_version=np.__version__, platform=platform.platform(),
               config=config, config_sha256=hashlib.sha256(config_bytes).hexdigest(),
               settings_local_present=SETTINGS_PATH.exists(), camera_index=camera_index, players=players,
-              detection_config=det_cfg.as_dict(), detection_overrides=det_overrides)
+              detection_config=det_cfg.as_dict(), detection_overrides=det_overrides,
+              camera2_index=camera2_index, fusion_config=fus_cfg.as_dict(), fusion_overrides=fus_overrides)
 
     ctrl = Controller(players, session_id, darts, diag, SETTINGS_PATH,
-                      max_viewing_angle_deg=config["calibration"]["max_viewing_angle_deg"], detection=det_cfg)
+                      max_viewing_angle_deg=config["calibration"]["max_viewing_angle_deg"], detection=det_cfg,
+                      min_camera_separation_deg=fus_cfg.min_camera_separation_deg)
     diag.emit("calibration_loaded" if ctrl.H is not None else "calibration_missing")
     cam_cfg = config["camera"]
     camera = CameraThread(camera_index, cam_cfg["requested_width"], cam_cfg["requested_height"],
                           cam_cfg["reconnect_interval_s"])
     camera.start()
+    camera2 = None
+    if camera2_index is not None:
+        camera2 = CameraThread(int(camera2_index), cam_cfg["requested_width"], cam_cfg["requested_height"],
+                               cam_cfg["reconnect_interval_s"])
+        camera2.start()
 
     display_w = config["ui"]["display_width_px"]
     perf_interval_ns = int(config["log"]["perf_summary_interval_s"] * 1e9)
-    lay = layout(None, display_w)
-    overlay, overlay_for = None, None
+    n_cams = 2 if camera2 is not None else 1
+    views = layout2([None] * n_cams, [None] * n_cams, display_w)
+    overlays: list = [None, None]
+    overlay_for: list = [None, None]
     loop_ms: list[float] = []
     detect_ms: list[float] = []
     capture = CaptureWriter(session_dir / "captures", session_id) if args.capture else None
     det = _Detection(det_cfg, ctrl, diag, capture=capture)
     frames_seen, last_frame_t, perf_t0 = 0, None, time.monotonic_ns()
+    frames2_seen, last_frame2_t = 0, None
 
     def on_mouse(event, x, y, flags, param):
-        if event == cv2.EVENT_LBUTTONDOWN and x < lay.view_w and y < lay.view_h:
-            ctrl.handle_click(x / lay.scale, y / lay.scale)
+        if event == cv2.EVENT_LBUTTONDOWN:
+            hit = window_to_frame(views, x, y)
+            if hit is not None:
+                cam, u, v = hit
+                ctrl.handle_click(u, v, camera=cam)
 
     cv2.namedWindow(WINDOW, cv2.WINDOW_AUTOSIZE)
     cv2.setMouseCallback(WINDOW, on_mouse)
@@ -106,7 +123,22 @@ def main(argv: list[str] | None = None) -> int:
                     if event == "camera_recovered":
                         det.camera_recovered = True
                     if event == "camera_opened" and ctrl.calib_pts is not None:
-                        _check_calibration_size(ctrl, fields, diag)
+                        _check_calibration_size(ctrl, fields, diag, camera=1)
+                frame2 = None
+                if camera2 is not None:
+                    for event, fields in camera2.drain_events():
+                        diag.emit(event, camera=2, **fields)
+                        if event == "camera_opened" and ctrl.calib_pts2 is not None:
+                            _check_calibration_size(ctrl, fields, diag, camera=2)
+                    item2 = camera2.latest()
+                    if item2 is not None:
+                        frame2, t_frame2 = item2
+                        if t_frame2 != last_frame2_t:
+                            frames2_seen += 1
+                            last_frame2_t = t_frame2
+                        ctrl.frame_size2 = (frame2.shape[1], frame2.shape[0])
+                    else:
+                        ctrl.frame_size2 = None
                 item = camera.latest()
                 frame = None
                 if item is not None:
@@ -122,16 +154,29 @@ def main(argv: list[str] | None = None) -> int:
                     ms = det.safe_step(frame, t_frame)
                     if ms is not None:
                         detect_ms.append(ms)
-                lay = layout(ctrl.frame_size, display_w)
-                if ctrl.H is not None and overlay_for is not ctrl.H:
-                    overlay, overlay_for = board_overlay(ctrl.H), ctrl.H
+                sizes = [ctrl.frame_size] + ([ctrl.frame_size2] if camera2 is not None else [])
+                views = layout2(sizes, display_Hs(ctrl, n_cams), display_w)
+                for i, H in enumerate([ctrl.H, ctrl.H2][:n_cams]):
+                    if H is not None and overlay_for[i] is not H:
+                        overlays[i], overlay_for[i] = board_overlay(H), H
+                    elif H is None:
+                        overlays[i], overlay_for[i] = None, None
                 info = {
-                    "camera": f"{camera.actual_size[0]}x{camera.actual_size[1]} ({camera.status})"
-                    if camera.actual_size else camera.status,
+                    "camera": _camera_text(camera),
                     "board": f"{ctrl.board_minor_px:.0f} px, angulo {ctrl.view_angle_deg:.0f} grados"
                     if ctrl.calib_pts else "sin calibrar (K)",
                 }
-                cv2.imshow(WINDOW, render(frame, ctrl, lay, overlay, camera.status, info))
+                frames = [frame]
+                statuses = [camera.status]
+                if camera2 is not None:
+                    info["camera2"] = _camera_text(camera2)
+                    info["board2"] = (f"{ctrl.board_minor_px2:.0f} px, angulo {ctrl.view_angle_deg2:.0f} grados"
+                                      if ctrl.H2 is not None else "sin calibrar (K)")
+                    if ctrl.camera_separation_deg is not None and ctrl.H is not None and ctrl.H2 is not None:
+                        info["separation"] = f"{ctrl.camera_separation_deg:.0f} grados"
+                    frames.append(frame2)
+                    statuses.append(camera2.status)
+                cv2.imshow(WINDOW, render_views(frames, ctrl, views, overlays[:n_cams], statuses, info))
                 ctrl.handle_key(cv2.waitKey(1))
                 if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
                     ctrl.quit = True
@@ -147,28 +192,48 @@ def main(argv: list[str] | None = None) -> int:
                 diag.emit("perf_summary", interval_s=round(secs, 1), camera_fps=round(frames_seen / secs, 1),
                           loop_fps=round(len(loop_ms) / secs, 1), loop_ms_p50=round(statistics.median(loop_ms), 1),
                           loop_ms_max=round(max(loop_ms), 1), camera_status=camera.status,
+                          camera2_fps=round(frames2_seen / secs, 1) if camera2 is not None else None,
+                          camera2_status=camera2.status if camera2 is not None else None,
                           **_percentiles("detect_ms", detect_ms))
                 loop_ms.clear()
                 detect_ms.clear()
-                frames_seen, perf_t0 = 0, now
+                frames_seen, frames2_seen, perf_t0 = 0, 0, now
             diag.flush()
     finally:
         det.finalize_capture()
         diag.emit("shutdown")
         camera.stop()
+        if camera2 is not None:
+            camera2.stop()
         darts.close()
         diag.close()
         cv2.destroyAllWindows()
     return 0
 
 
-def _check_calibration_size(ctrl: Controller, fields: dict, diag: EventLog) -> None:
-    saved = tomllib.loads(SETTINGS_PATH.read_text()).get("calibration", {}) if SETTINGS_PATH.exists() else {}
+def _camera_text(cam: CameraThread) -> str:
+    return f"{cam.actual_size[0]}x{cam.actual_size[1]} ({cam.status})" if cam.actual_size else cam.status
+
+
+def _check_calibration_size(ctrl: Controller, fields: dict, diag: EventLog, camera: int = 1) -> None:
+    """¿La calibración guardada de esa cámara es de la resolución que llegó? Si no, se avisa.
+
+    En la cámara 2 la calibración se desactiva hasta recalibrar: con otra resolución sus mm saldrían mal.
+    """
+    path = ctrl.settings_path
+    section = "calibration_2" if camera == 2 else "calibration"
+    saved = tomllib.loads(path.read_text()).get(section, {}) if path.exists() else {}
     size = (saved.get("frame_width_px"), saved.get("frame_height_px"))
     actual = (fields.get("actual_width_px"), fields.get("actual_height_px"))
     if size != actual:
-        diag.emit("calibration_size_mismatch", calibration_size_px=list(size), camera_size_px=list(actual))
-        ctrl._say("La calibracion es de otra resolucion de camara. Pulsa K para recalibrar.", error=True)
+        diag.emit("calibration_size_mismatch", camera=camera, calibration_size_px=list(size),
+                  camera_size_px=list(actual))
+        if camera == 2:
+            ctrl.H2 = None
+            ctrl._say("La calibracion de la camara 2 es de otra resolucion. Pulsa K y da los clics en su vista.",
+                      error=True)
+        else:
+            ctrl._say("La calibracion es de otra resolucion de camara. Pulsa K para recalibrar.", error=True)
 
 
 def _percentiles(name: str, values: list[float]) -> dict:

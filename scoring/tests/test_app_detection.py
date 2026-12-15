@@ -138,3 +138,25 @@ def test_collection_pauses_detection_and_resumes_with_empty_board(tmp_path):
     feed(det, [draw_dart(draw_dart(board_frame(60 + i), (430, 280), 60), (360, 420), 120) for i in range(10)],
          t0=40 * DT)
     assert len([e for e in read(darts) if e["event"] == "dart_scored"]) == 1
+
+
+# --- Día 3: dos cámaras ----------------------------------------------------------------------
+
+def test_parse_args_camera2_defaults_to_none():
+    from dartscore.app import parse_args
+    assert parse_args([]).camera2 is None
+    assert parse_args(["--camera2", "2"]).camera2 == 2
+
+
+def test_size_mismatch_on_camera_2_disables_it(tmp_path):
+    from dartscore.app import _check_calibration_size
+    from dartscore.board import CALIBRATION_POINTS_MM
+    from dartscore.calibration import compute_homography, save_calibration
+    ctrl, _, _, diag = make(tmp_path)
+    pts = [(640 + x, 360 - y) for x, y in CALIBRATION_POINTS_MM]
+    save_calibration(ctrl.settings_path, pts, 1920, 1080, section="calibration_2")
+    ctrl.H2 = compute_homography(pts)
+    _check_calibration_size(ctrl, {"actual_width_px": 1280, "actual_height_px": 720}, diag, camera=2)
+    assert ctrl.H2 is None
+    (e,) = [x for x in read(diag) if x["event"] == "calibration_size_mismatch"]
+    assert e["camera"] == 2 and "camara 2" in ctrl.message

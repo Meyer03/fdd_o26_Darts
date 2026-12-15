@@ -187,3 +187,257 @@ def test_clicks_ignored_when_not_calibrating(env):
     ctrl, events, _ = env
     ctrl.handle_click(10, 10)
     assert [e["event"] for e in events()] == ["game_started"]
+
+
+# --- Día 2: dardos automáticos, confirmar, corregir, retiro ---------------------------------
+from dataclasses import replace as dc_replace  # noqa: E402
+
+from dartscore.board import parse_hit  # noqa: E402
+from dartscore.calibration import compute_homography  # noqa: E402
+from dartscore.controller import KEY_TAB  # noqa: E402
+from dartscore.proposal import Proposal  # noqa: E402
+from synth import cfg as det_cfg  # noqa: E402
+
+
+@pytest.fixture
+def env2(tmp_path):
+    clock = Clock()
+    darts = EventLog(tmp_path / "darts.jsonl", "sid", clock_ns=clock)
+    diag = EventLog(tmp_path / "diagnostics.jsonl", "sid", clock_ns=clock)
+    ctrl = Controller(["jugador_1", "jugador_2"], "sid", darts, diag, tmp_path / "settings.local.toml",
+                      clock_ns=clock, detection=det_cfg())
+    ctrl.H = compute_homography([(960 + x, 540 - y) for x, y in CALIBRATION_POINTS_MM])
+
+    def events(name="darts"):
+        log = darts if name == "darts" else diag
+        log.flush()
+        return [json.loads(x) for x in log.path.read_text().splitlines()] if log.path.exists() else []
+
+    return ctrl, events
+
+
+def prop(label, tip=(960, 437), conf=0.8, alt=None):
+    return Proposal(parse_hit(label), (0.0, 103.0), conf, parse_hit(alt) if alt else None, tip, "heuristic_v0")
+
+
+def scored(events):
+    return [e for e in events() if e["event"] == "dart_scored"]
+
+
+def test_auto_dart_logged_as_auto(env2):
+    ctrl, events = env2
+    ctrl.auto_dart(prop("T20"), 7_000_000_000)
+    (e,) = scored(events)
+    assert e["origin"] == "auto" and e["position_source"] == "detected" and e["confidence"] == 0.8
+    assert e["detected_t_mono_ms"] == 7000 and ctrl.selected == 0 and ctrl.darts_since_takeout == 1
+
+
+def test_enter_confirms_selected(env2):
+    ctrl, events = env2
+    ctrl.auto_dart(prop("T20"), 1)
+    ctrl.handle_key(KEY_ENTER)
+    (c,) = [e for e in events("diag") if e["event"] == "dart_confirmed"]
+    assert c["throw_id"] == "sid-0001" and ctrl.selected is None
+    assert len(scored(events)) == 1
+
+
+def test_typed_text_replaces_selected(env2):
+    ctrl, events = env2
+    ctrl.auto_dart(prop("T20"), 5_000_000_000)
+    ctrl.handle_key(KEY_TAB)  # revisión final: el texto solo reemplaza un dardo elegido a propósito
+    type_text(ctrl, "S20")
+    ev = [e for e in events() if e["event"] in ("dart_scored", "dart_undone")]
+    assert [(e["event"], e.get("sector")) for e in ev] == [("dart_scored", "T20"), ("dart_undone", None), ("dart_scored", "S20")]
+    assert ev[-1]["origin"] == "manual" and ev[-1]["detected_t_mono_ms"] == 5000
+    assert ctrl.state.remaining == (481, 501) and ctrl.darts_since_takeout == 1
+
+
+def test_typed_text_without_selection_adds(env2):
+    ctrl, events = env2
+    ctrl.auto_dart(prop("T20"), 1)
+    ctrl.handle_key(KEY_ENTER)
+    type_text(ctrl, "5")
+    assert [e["sector"] for e in scored(events)] == ["T20", "S5"]
+
+
+def test_alternative_key(env2):
+    ctrl, events = env2
+    ctrl.auto_dart(prop("S20", alt="S1"), 1)
+    ctrl.handle_key(ord("a"))
+    last = scored(events)[-1]
+    assert last["sector"] == "S1" and last["origin"] == "manual"
+
+
+def test_replace_first_of_three_emits_undone_and_new(env2):
+    ctrl, events = env2
+    for _ in range(3):
+        ctrl.auto_dart(prop("T20"), 1)
+    ctrl.handle_key(KEY_TAB)  # elige el 3.º (el último detectado)
+    ctrl.handle_key(KEY_TAB)  # pasa al 1.º
+    assert ctrl.selected == 0
+    type_text(ctrl, "S1")
+    ev = events()
+    undone = [e["throw_id"] for e in ev if e["event"] == "dart_undone"]
+    assert undone == ["sid-0003", "sid-0002", "sid-0001"]
+    new = scored(events)[3:]
+    assert [(e["sector"], e["origin"]) for e in new] == [("S1", "manual"), ("T20", "auto"), ("T20", "auto")]
+    assert ctrl.state.remaining == (380, 501) and ctrl.state.current == 1
+
+
+def test_click_near_dart_replaces_it(env2):
+    ctrl, events = env2
+    ctrl.auto_dart(prop("T20", tip=(960, 437)), 1)
+    ctrl.handle_click(960, 440)  # 100 mm arriba del centro: sigue en T20, otro punto
+    last = scored(events)[-1]
+    assert last["position_source"] == "clicked" and last["origin"] == "manual" and last["board_y_mm"] == 100.0
+    assert len(ctrl.records) == 1
+
+
+def test_click_far_adds_dart(env2):
+    ctrl, events = env2
+    ctrl.auto_dart(prop("T20"), 1)
+    ctrl.handle_click(960, 540)  # centro: 50
+    assert [e["sector"] for e in scored(events)] == ["T20", "50"]
+
+
+def test_takeout_fills_misses(env2):
+    ctrl, events = env2
+    ctrl.auto_dart(prop("T20"), 1)
+    assert ctrl.takeout(2, "auto") == 2
+    new = scored(events)[1:]
+    assert [(e["sector"], e["origin"], e["confidence"]) for e in new] == [("0", "auto", 0.5)] * 2
+    assert ctrl.state.current == 1 and ctrl.darts_since_takeout == 0
+    assert any(e["event"] == "takeout" and e["filled"] == 2 for e in events("diag"))
+
+
+def test_takeout_after_three_fills_nothing(env2):
+    ctrl, _ = env2
+    for _ in range(3):
+        ctrl.auto_dart(prop("T20"), 1)
+    assert ctrl.takeout(2, "auto") == 0 and ctrl.darts_since_takeout == 0
+
+
+def test_darts_since_takeout_counts_new_not_replaced(env2):
+    ctrl, _ = env2
+    ctrl.auto_dart(prop("T20"), 1)
+    ctrl.auto_dart(prop("T20"), 1)
+    ctrl.handle_key(KEY_TAB)
+    type_text(ctrl, "S20")
+    assert ctrl.darts_since_takeout == 2
+    ctrl.takeout(3, "auto")
+    assert ctrl.darts_since_takeout == 0
+
+
+def test_visible_survives_takeout_until_next_turn(env2):
+    ctrl, _ = env2
+    for _ in range(3):
+        ctrl.auto_dart(prop("T20"), 1)
+    ctrl.takeout(2, "auto")
+    assert ctrl.visible() == [0, 1, 2]
+    ctrl.auto_dart(prop("S5"), 3)
+    assert ctrl.visible() == [3]
+
+
+def test_auto_ignored_after_win(env2):
+    ctrl, events = env2
+    ctrl.history[-1] = dc_replace(ctrl.state, remaining=(40, 501), turn_start=40)
+    type_text(ctrl, "D20")
+    n = len(scored(events))
+    ctrl.auto_dart(prop("T20"), 1)
+    assert len(scored(events)) == n and ctrl.state.winner == "jugador_1"
+
+
+def test_r_key_manual_takeout_requests_reset(env2):
+    ctrl, events = env2
+    ctrl.auto_dart(prop("T20"), 1)
+    ctrl.handle_key(ord("r"))
+    assert ctrl.watch_reset_needed and [e["origin"] for e in scored(events)][1:] == ["manual", "manual"]
+
+
+def test_calibration_requests_watch_reset(env2):
+    ctrl, _ = env2
+    ctrl.frame_size = (1920, 1080)
+    ctrl.watch_reset_needed = False
+    ctrl.handle_key(ord("k"))
+    for x, y in CALIBRATION_POINTS_MM:
+        ctrl.handle_click(960 + x, 540 - y)
+    assert ctrl.watch_reset_needed is True
+
+
+# --- Revisión final ------------------------------------------------------------------------
+def test_typed_after_unconfirmed_auto_adds_new_dart(env2):
+    ctrl, events = env2
+    ctrl.auto_dart(prop("T20"), 1)  # correcto, nadie pulsa Enter
+    type_text(ctrl, "S5")  # el dardo 2 no se detectó
+    assert [r["sector"] for r in ctrl.records] == ["T20", "S5"]
+    assert not any(e["event"] == "dart_undone" for e in events())
+
+
+def test_typing_freezes_target(env2):
+    ctrl, events = env2
+    ctrl.auto_dart(prop("T20"), 1)
+    ctrl.handle_key(KEY_TAB)
+    ctrl.handle_key(ord("S"))
+    ctrl.auto_dart(prop("S1", tip=(900, 500)), 2)  # cae el dardo 2 mientras se teclea
+    assert ctrl.selected == 0
+    ctrl.handle_key(ord("2"))
+    ctrl.handle_key(ord("0"))
+    ctrl.handle_key(KEY_ENTER)
+    assert [r["sector"] for r in ctrl.records] == ["S20", "S1"]
+
+
+def test_click_replaces_filled_miss(env2):
+    ctrl, events = env2
+    ctrl.auto_dart(prop("T20"), 1)
+    ctrl.auto_dart(prop("T20"), 1)
+    ctrl.takeout(2, "auto")  # el dardo 3 no se vio: se llenó con fallo
+    ctrl.handle_click(960, 540)  # el jugador marca dónde cayó (50)
+    assert [r["sector"] for r in ctrl.records] == ["T20", "T20", "50"]
+    assert ctrl.records[2]["player"] == "jugador_1" and ctrl.records[2]["position_source"] == "clicked"
+
+
+def test_reset_kinds(env2):
+    ctrl, _ = env2
+    ctrl.handle_key(ord("n"))
+    assert ctrl.watch_reset_needed and ctrl.watch_reset_empty is False
+    ctrl.watch_reset_needed = False
+    ctrl.handle_key(ord("r"))
+    assert ctrl.watch_reset_needed and ctrl.watch_reset_empty is True
+
+
+# --- Recolección (R pausa y reanuda) --------------------------------------------------------
+def test_r_starts_collection_and_second_r_ends_it(env2):
+    ctrl, events = env2
+    ctrl.auto_dart(prop("T20"), 1)
+    ctrl.handle_key(ord("r"))
+    assert ctrl.collecting is True
+    ctrl.watch_reset_needed = False
+    ctrl.handle_key(ord("r"))
+    assert ctrl.collecting is False and ctrl.watch_reset_needed and ctrl.watch_reset_empty is True
+    names = [e["event"] for e in events("diag")]
+    assert names.count("takeout") == 1  # el segundo R no vuelve a llenar el turno
+    assert names.index("collection_started") < names.index("collection_ended")
+
+
+def test_typing_still_works_while_collecting(env2):
+    ctrl, events = env2
+    ctrl.handle_key(ord("r"))
+    type_text(ctrl, "S5")
+    assert ctrl.collecting and [r["sector"] for r in ctrl.records] == ["S5"]
+
+
+def test_new_game_ends_collection(env2):
+    ctrl, _ = env2
+    ctrl.handle_key(ord("r"))
+    ctrl.handle_key(ord("n"))
+    assert ctrl.collecting is False
+
+
+def test_calibration_ends_collection(env2):
+    ctrl, _ = env2
+    ctrl.frame_size = (1920, 1080)
+    ctrl.handle_key(ord("r"))
+    ctrl.handle_key(ord("k"))
+    for x, y in CALIBRATION_POINTS_MM:
+        ctrl.handle_click(960 + x, 540 - y)
+    assert ctrl.collecting is False

@@ -1,0 +1,30 @@
+{
+  "kind": "no_dart",
+  "calibration_points_px": [
+    [
+      449.42857142857144,
+      114.28571428571429
+    ],
+    [
+      712.2857142857142,
+      395.42857142857144
+    ],
+    [
+      518.0,
+      708.5714285714286
+    ],
+    [
+      211.71428571428567,
+      436.57142857142856
+    ]
+  ],
+  "expected_sector": null,
+  "expected_tip_px": null,
+  "notes": "dardo fantasma S19 (82 mm², apenas sobre min 80); antes y después iguales",
+  "source_session": "20261206-204935",
+  "detected_sector": "S19",
+  "detected_tip_px": [
+    445.25,
+    654.25
+  ]
+}

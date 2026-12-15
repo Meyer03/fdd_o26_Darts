@@ -1,0 +1,33 @@
+{
+  "kind": "dart",
+  "calibration_points_px": [
+    [
+      535.0,
+      220.28571428571428
+    ],
+    [
+      848.1428571428571,
+      544.8571428571429
+    ],
+    [
+      619.5714285714286,
+      912.8571428571429
+    ],
+    [
+      251.57142857142856,
+      583.7142857142857
+    ]
+  ],
+  "expected_sector": "S17",
+  "expected_tip_px": [
+    588.7,
+    630.5
+  ],
+  "notes": "control: salió bien (confirmado con Enter), cerca del centro; H5 (adelantar la punta 1.5 mm) lo rompía",
+  "source_session": "20261212-192542",
+  "detected_sector": "S17",
+  "detected_tip_px": [
+    585.25,
+    628.25
+  ]
+}

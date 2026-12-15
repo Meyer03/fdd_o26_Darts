@@ -1,0 +1,27 @@
+{
+  "kind": "takeout",
+  "calibration_points_px": [
+    [
+      318.28571428571433,
+      99.42857142857144
+    ],
+    [
+      567.4285714285713,
+      241.14285714285717
+    ],
+    [
+      398.2857142857142,
+      440.0
+    ],
+    [
+      142.28571428571433,
+      282.2857142857143
+    ]
+  ],
+  "expected_sector": null,
+  "expected_tip_px": null,
+  "notes": "retiro de los 3 dardos; before = diana vacía",
+  "source_session": "20261206-145303",
+  "detected_sector": null,
+  "detected_tip_px": null
+}

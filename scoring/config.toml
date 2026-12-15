@@ -15,3 +15,30 @@ perf_summary_interval_s = 10.0
 
 [ui]
 display_width_px = 1280
+
+[detection]
+# Detección automática de dardos (plan del día 2). Todos los valores son iniciales y se
+# ajustan con los casos fijos de tests/fixtures/. Lo de cada salón se sobrescribe en
+# settings.local.toml, sección [detection].
+enabled = true
+work_scale = 0.5               # escala del recorte para medir movimiento
+mask_radius_mm = 200.0         # disco analizado (incluye el anillo de números)
+sentinel_inner_mm = 230.0      # anillo centinela alrededor de la diana (H4)
+sentinel_outer_mm = 280.0
+sentinel_max_frac = 0.005     # si se aclara más de esta fracción del anillo, es la proyección (marca de agua), no un dardo
+illum_sigma_mm = 25.0          # sigma del desenfoque para normalizar la luz
+diff_threshold = 0.12          # cambio relativo por píxel que cuenta como cambio
+motion_threshold_frac = 0.002  # fracción del disco que cambia entre cuadros = movimiento
+quiet_s = 0.35                 # tiempo quieto antes de comparar
+rebaseline_s = 3.0             # cambio grande persistente -> nueva referencia
+occluded_rebaseline_s = 8.0    # 'tapado' quieto tanto tiempo = escena nueva (cuadro negro al abrir, cámara movida)
+min_dart_area_mm2 = 300.0       # tamaño de un dardo visto a <= 40 grados
+max_dart_area_mm2 = 5000.0
+occlusion_frac = 0.25          # más de esto del disco cambiado = tapado
+takeout_residual_frac = 0.003  # diferencia máxima con la diana vacía para dar el retiro
+min_elongation = 1.8           # largo/ancho mínimo para calidad 1
+tip_uncertainty_px = 3.0       # radio para alternativas del borde y confianza
+confidence_low = 0.7           # por debajo se resalta para revisar
+click_snap_px = 25.0           # un clic a esta distancia de un dardo detectado lo reemplaza
+miss_fill_confidence = 0.5     # confianza de un fallo puesto al retirar
+removed_max_changed_frac = 0.3 # región de un dardo conocido que volvió a verse como antes = retirado

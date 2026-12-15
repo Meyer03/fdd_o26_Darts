@@ -1,0 +1,33 @@
+{
+  "kind": "dart",
+  "calibration_points_px": [
+    [
+      449.42857142857144,
+      114.28571428571429
+    ],
+    [
+      712.2857142857142,
+      395.42857142857144
+    ],
+    [
+      518.0,
+      708.5714285714286
+    ],
+    [
+      211.71428571428567,
+      436.57142857142856
+    ]
+  ],
+  "expected_sector": "S4",
+  "expected_tip_px": [
+    601.1,
+    349.3
+  ],
+  "notes": "tanda 2; confirmado por la persona (alternativa propuesta T4)",
+  "source_session": "20261206-204935",
+  "detected_sector": "S4",
+  "detected_tip_px": [
+    601.3333333333334,
+    336.6666666666667
+  ]
+}

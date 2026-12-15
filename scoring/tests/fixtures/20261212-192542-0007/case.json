@@ -1,0 +1,33 @@
+{
+  "kind": "dart",
+  "calibration_points_px": [
+    [
+      535.0,
+      220.28571428571428
+    ],
+    [
+      848.1428571428571,
+      544.8571428571429
+    ],
+    [
+      619.5714285714286,
+      912.8571428571429
+    ],
+    [
+      251.57142857142856,
+      583.7142857142857
+    ]
+  ],
+  "expected_sector": "S1",
+  "expected_tip_px": [
+    593.5,
+    492.9
+  ],
+  "notes": "punta en el sector vecino: se detectó S20 con alternativa S1",
+  "source_session": "20261212-192542",
+  "detected_sector": "S20",
+  "detected_tip_px": [
+    586.2,
+    493.8
+  ]
+}

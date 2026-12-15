@@ -1,0 +1,30 @@
+{
+  "kind": "no_dart",
+  "calibration_points_px": [
+    [
+      471.71428571428567,
+      192.57142857142856
+    ],
+    [
+      743.7142857142858,
+      485.1428571428571
+    ],
+    [
+      542.5714285714286,
+      821.1428571428571
+    ],
+    [
+      220.28571428571433,
+      514.8571428571429
+    ]
+  ],
+  "expected_sector": null,
+  "expected_tip_px": null,
+  "notes": "dardo fantasma (0) por la marca de agua de MadMapper Demo entrando por el borde del 6/13; fondo negro proyectado",
+  "source_session": "20261206-212445",
+  "detected_sector": "0",
+  "detected_tip_px": [
+    783.3333333333335,
+    571.1666666666666
+  ]
+}

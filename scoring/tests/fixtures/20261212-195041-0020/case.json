@@ -1,0 +1,33 @@
+{
+  "kind": "dart",
+  "calibration_points_px": [
+    [
+      557.8571428571429,
+      148.57142857142858
+    ],
+    [
+      889.2857142857142,
+      493.7142857142857
+    ],
+    [
+      642.4285714285714,
+      873.1428571428571
+    ],
+    [
+      258.42857142857144,
+      518.8571428571429
+    ]
+  ],
+  "expected_sector": "S3",
+  "expected_tip_px": [
+    586.9,
+    631.7
+  ],
+  "notes": "anillo equivocado: se detectó T3 (corregido a mano)",
+  "source_session": "20261212-195041",
+  "detected_sector": "T3",
+  "detected_tip_px": [
+    575.3333333333334,
+    721.6666666666666
+  ]
+}

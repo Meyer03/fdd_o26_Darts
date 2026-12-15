@@ -17,6 +17,8 @@ import numpy as np
 from dartscore.board import CALIBRATION_LABELS, HELP_TEXT, MISS_HIT, parse_hit, score_point
 from dartscore.calibration import (
     board_diameter_px,
+    board_to_image,
+    camera_separation_deg,
     compute_homography,
     image_to_board,
     load_calibration,
@@ -52,9 +54,11 @@ class Controller:
         clock_ns: Callable[[], int] = time.monotonic_ns,
         max_viewing_angle_deg: float = 40.0,
         detection: DetectionConfig | None = None,
+        min_camera_separation_deg: float = 40.0,
     ) -> None:
         self.detection = detection
         self.max_viewing_angle_deg = max_viewing_angle_deg
+        self.min_camera_separation_deg = min_camera_separation_deg
         self.view_angle_deg: float | None = None
         self.board_minor_px: float | None = None
         self.players = players
@@ -91,6 +95,21 @@ class Controller:
                 self.view_angle_deg, _, self.board_minor_px = viewing_geometry(self.H)
             except ValueError:
                 self.calib_pts = None
+        # Cámara 2 (día 3): su calibración va en [calibration_2]. El marcador sigue en px de la cámara 1.
+        self.frame_size2: tuple[int, int] | None = None  # lo actualiza la app; None = sin cámara 2
+        self.calibrating_camera: int | None = None  # la fija el primer clic de la calibración
+        self.view_angle_deg2: float | None = None
+        self.board_minor_px2: float | None = None
+        self.calib_pts2 = load_calibration(self.settings_path, "calibration_2")
+        self.H2: np.ndarray | None = None
+        if self.calib_pts2:
+            try:
+                self.H2 = compute_homography(self.calib_pts2)
+                self.view_angle_deg2, _, self.board_minor_px2 = viewing_geometry(self.H2)
+            except ValueError:
+                self.calib_pts2 = None
+        self.camera_separation_deg: float | None = (
+            camera_separation_deg(self.H, self.H2) if self.H is not None and self.H2 is not None else None)
         self.new_game()
         self.watch_reset_empty = True  # al arrancar se supone la diana vacía
 
@@ -152,6 +171,7 @@ class Controller:
     def _on_esc(self) -> None:
         if self.calibrating is not None:
             self.calibrating = None
+            self.calibrating_camera = None
             self._say("Calibracion cancelada.")
             return
         now = self._clock_ns()
@@ -328,47 +348,85 @@ class Controller:
 
     # --- Calibración --------------------------------------------------------------------------
     def start_calibration(self) -> None:
-        if self.frame_size is None:
+        if self.frame_size is None and self.frame_size2 is None:
             self._say("Sin camara: no se puede calibrar.", error=True)
             return
         self.calibrating = []
+        self.calibrating_camera = None
         self.input_text = ""
-        self._say(f"Calibrar: clic en el cruce {CALIBRATION_LABELS[0]} (borde exterior del doble). Esc cancela.")
+        if self.frame_size2 is not None:
+            self._say(f"Calibrar: da los 4 clics en la vista de la camara que quieres calibrar "
+                      f"(cruce {CALIBRATION_LABELS[0]} primero). Esc cancela.")
+        else:
+            self._say(f"Calibrar: clic en el cruce {CALIBRATION_LABELS[0]} (borde exterior del doble). Esc cancela.")
 
-    def handle_click(self, u: float, v: float) -> None:
+    def handle_click(self, u: float, v: float, camera: int = 1) -> None:
+        """Clic en px del cuadro de `camera` (1 o 2): calibra o corrige un dardo."""
         if self.calibrating is None:
-            self.click_dart(u, v)
+            if camera == 2:
+                self._click_camera_2(u, v)
+            else:
+                self.click_dart(u, v)
+            return
+        if self.calibrating_camera is None:
+            self.calibrating_camera = camera
+        elif camera != self.calibrating_camera:
+            self._say(f"Sigue en la camara {self.calibrating_camera}: clic en el cruce "
+                      f"{CALIBRATION_LABELS[len(self.calibrating)]}.", error=True)
             return
         self.calibrating.append((float(u), float(v)))
         n = len(self.calibrating)
         if n < 4:
-            self._say(f"Calibrar: clic en el cruce {CALIBRATION_LABELS[n]} ({n + 1}/4). Esc cancela.")
+            self._say(f"Calibrar camara {camera}: clic en el cruce {CALIBRATION_LABELS[n]} ({n + 1}/4). Esc cancela.")
             return
-        pts, self.calibrating = self.calibrating, None
+        pts, self.calibrating, self.calibrating_camera = self.calibrating, None, None
         try:
             H = compute_homography(pts)
         except ValueError as e:
-            self.diag_log.emit("calibration_failed", reason=str(e))
+            self.diag_log.emit("calibration_failed", reason=str(e), camera=camera)
             self._say(f"Calibracion invalida: {e}. Pulsa K para repetir.", error=True)
             return
-        w, h = self.frame_size or (0, 0)
-        save_calibration(self.settings_path, pts, w, h)
-        self.calib_pts, self.H = pts, H
+        w, h = (self.frame_size2 if camera == 2 else self.frame_size) or (0, 0)
+        save_calibration(self.settings_path, pts, w, h, "calibration_2" if camera == 2 else "calibration")
+        diameter = board_diameter_px(pts)
+        angle, major, minor = viewing_geometry(H)
+        if camera == 2:
+            self.calib_pts2, self.H2 = pts, H
+            self.view_angle_deg2, self.board_minor_px2 = angle, minor
+        else:
+            self.calib_pts, self.H = pts, H
+            self.view_angle_deg, self.board_minor_px = angle, minor
         self.collecting = False
         self.watch_reset_needed = True
         self.watch_reset_empty = True
-        diameter = board_diameter_px(pts)
-        angle, major, minor = viewing_geometry(H)
-        self.view_angle_deg, self.board_minor_px = angle, minor
-        self.diag_log.emit("calibration_saved", board_diameter_px=round(diameter, 1),
+        self.diag_log.emit("calibration_saved", camera=camera, board_diameter_px=round(diameter, 1),
                            board_major_px=round(major, 1), board_minor_px=round(minor, 1),
                            viewing_angle_deg=round(angle, 1), frame_width_px=w, frame_height_px=h,
                            points_px=[list(p) for p in pts])
         if angle > self.max_viewing_angle_deg:
-            self._say(f"Calibracion guardada, pero la camara esta muy de lado ({angle:.0f} grados, "
+            self._say(f"Calibracion guardada, pero la camara {camera} esta muy de lado ({angle:.0f} grados, "
                       f"max {self.max_viewing_angle_deg:.0f}). Acercala al frente y pulsa K.", error=True)
         else:
-            self._say(f"Calibracion guardada. Diana: {minor:.0f} px (lado corto), angulo {angle:.0f} grados.")
+            self._say(f"Calibracion guardada (camara {camera}). Diana: {minor:.0f} px (lado corto), "
+                      f"angulo {angle:.0f} grados.")
+        if self.H is not None and self.H2 is not None:
+            sep = camera_separation_deg(self.H, self.H2)
+            self.camera_separation_deg = sep
+            self.diag_log.emit("camera_separation", separation_deg=round(sep, 1))
+            if sep < self.min_camera_separation_deg:
+                self._say(f"Las camaras miran casi desde el mismo lado ({sep:.0f} grados). "
+                          "Sube una o muevela al otro lado y pulsa K.", error=True)
+
+    def _click_camera_2(self, u: float, v: float) -> None:
+        """Clic de corrección en la vista de la cámara 2: se lleva a px de la cámara 1 por la diana."""
+        if self.H2 is None:
+            self._say("Camara 2 sin calibrar: pulsa K y da los clics en su vista.", error=True)
+            return
+        if self.H is None:
+            self._say("Camara 1 sin calibrar: pulsa K.", error=True)
+            return
+        xy = image_to_board(self.H2, u, v)
+        self.click_dart(*board_to_image(self.H, *xy))
 
     # --- Corrección con clic ------------------------------------------------------------------
     def click_dart(self, u: float, v: float) -> None:

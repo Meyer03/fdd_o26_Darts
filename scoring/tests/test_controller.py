@@ -441,3 +441,89 @@ def test_calibration_ends_collection(env2):
     for x, y in CALIBRATION_POINTS_MM:
         ctrl.handle_click(960 + x, 540 - y)
     assert ctrl.collecting is False
+
+
+# --- Día 3: dos cámaras ----------------------------------------------------------------------
+
+from dartscore.calibration import board_to_image, image_to_board  # noqa: E402
+
+CAM2_PTS = [(640 + 1.5 * x, 360 - 1.5 * y) for x, y in CALIBRATION_POINTS_MM]  # cámara 2: 1.5 px/mm
+
+
+def _squashed_pts(theta_deg, c=math.cos(math.radians(32)), center=(960, 540)):
+    t = math.radians(theta_deg)
+    u = np.array([math.cos(t), math.sin(t)])
+    squash = np.eye(2) - (1 - c) * np.outer(u, u)
+    out = []
+    for p in CALIBRATION_POINTS_MM:
+        x, y = squash @ np.array(p)
+        out.append((center[0] + x, center[1] - y))
+    return out
+
+
+def test_first_calibration_click_picks_camera_2(env, tmp_path):
+    ctrl, events, _ = env
+    ctrl.frame_size, ctrl.frame_size2 = (1920, 1080), (1280, 720)
+    ctrl.handle_key(ord("k"))
+    for u, v in CAM2_PTS:
+        ctrl.handle_click(u, v, camera=2)
+    assert ctrl.calibrating is None
+    assert np.allclose(load_calibration(tmp_path / "settings.local.toml", "calibration_2"), CAM2_PTS)
+    assert ctrl.H is None and ctrl.H2 is not None
+    saved = [e for e in events("diag") if e["event"] == "calibration_saved"][-1]
+    assert saved["camera"] == 2 and saved["frame_width_px"] == 1280
+    assert ctrl.watch_reset_needed
+
+
+def test_calibration_ignores_clicks_on_other_camera(env):
+    ctrl, _, _ = env
+    ctrl.frame_size, ctrl.frame_size2 = (1920, 1080), (1280, 720)
+    ctrl.handle_key(ord("k"))
+    ctrl.handle_click(100, 100, camera=1)
+    ctrl.handle_click(200, 200, camera=2)
+    assert len(ctrl.calibrating) == 1
+    assert "Sigue en la camara 1" in ctrl.message
+
+
+def test_click_on_camera_2_maps_to_camera_1_pixels(env2):
+    ctrl, events = env2
+    ctrl.H2 = compute_homography(CAM2_PTS)
+    u2, v2 = board_to_image(ctrl.H2, 0.0, 103.0)  # T20 visto por la cámara 2
+    ctrl.handle_click(u2, v2, camera=2)
+    (e,) = scored(events)
+    assert e["sector"] == "T20"
+    xy = image_to_board(ctrl.H2, u2, v2)
+    assert np.allclose(ctrl.inputs[-1].tip_px, board_to_image(ctrl.H, *xy), atol=0.5)
+
+
+def test_click_on_camera_2_without_calibration_is_ignored(env2):
+    ctrl, events = env2
+    ctrl.handle_click(640, 360, camera=2)
+    assert scored(events) == []
+    assert "Camara 2 sin calibrar" in ctrl.message
+
+
+def test_close_cameras_warn_on_calibration(env):
+    ctrl, events, _ = env
+    ctrl.frame_size, ctrl.frame_size2 = (1920, 1080), (1920, 1080)
+    ctrl.handle_key(ord("k"))
+    for u, v in _squashed_pts(0):
+        ctrl.handle_click(u, v, camera=1)
+    ctrl.handle_key(ord("k"))
+    for u, v in _squashed_pts(10):
+        ctrl.handle_click(u, v, camera=2)
+    sep = [e for e in events("diag") if e["event"] == "camera_separation"][-1]
+    assert sep["separation_deg"] == pytest.approx(10, abs=2)
+    assert ctrl.message_is_error and "mismo lado" in ctrl.message
+
+
+def test_single_camera_calibration_unchanged(env, tmp_path):
+    ctrl, events, _ = env
+    ctrl.frame_size = (1920, 1080)
+    ctrl.handle_key(ord("k"))
+    pts = [(960 + x, 540 - y) for x, y in CALIBRATION_POINTS_MM]
+    for u, v in pts:
+        ctrl.handle_click(u, v)
+    assert np.allclose(load_calibration(tmp_path / "settings.local.toml"), pts)
+    assert load_calibration(tmp_path / "settings.local.toml", "calibration_2") is None
+    assert [e for e in events("diag") if e["event"] == "calibration_saved"][-1]["camera"] == 1

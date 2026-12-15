@@ -80,7 +80,7 @@ Lo que quede sin resolver se mide con casos fijos negativos (proyección sin dar
 - La red/heurística **solo localiza un píxel**; puntos y reglas salen de `image_to_board` → `score_point` → `game501` (S3).
 - Todo dardo, automático o corregido, entra por `pipeline.record_dart` (o `pipeline.replay`, que lo llama).
 - Umbrales en `scoring/config.toml [detection]`; nunca números mágicos de detección en el código. Lo propio de cada salón va en `settings.local.toml`.
-- Sin imágenes por defecto. Solo con `--capture` se guardan recortes de la diana en `scoring/logs/<sesión>/captures/` (ignorado por Git). A `scoring/tests/fixtures/` entran solo recortes revisados por una persona, sin personas en la imagen. Los casos fijos suman como máximo 25 MB.
+- Sin imágenes por defecto. Solo con `--capture` se guardan recortes de la diana en `scoring/logs/<sesión>/captures/` (ignorado por Git). A `scoring/tests/fixtures/` entran solo recortes revisados por una persona, sin personas en la imagen. Los casos fijos suman como máximo 25 MB (2026-12-12: la persona quitó el límite mientras se hacen pruebas; ver `scoring/tests/fixtures/README.md`).
 - Logs con búfer: primero se muestra y luego se hace `flush()`. Nunca se escribe por cuadro.
 - Una excepción en un cuadro se registra en `frame_error` y el bucle sigue. Si la detección falla, el teclado sigue funcionando.
 - Una hipótesis por commit, con el antes y el después sobre los mismos casos fijos (S6). No se modifican pruebas ni casos para que pasen (S5).

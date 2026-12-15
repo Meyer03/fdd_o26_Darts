@@ -1,0 +1,140 @@
+import json
+
+from dartscore.app import _Detection
+from dartscore.controller import Controller
+from dartscore.eventlog import EventLog
+from synth import H, board_frame, cfg, draw_dart, to_bgr
+
+DT = 50_000_000
+
+
+def make(tmp_path):
+    darts = EventLog(tmp_path / "darts.jsonl", "sid")
+    diag = EventLog(tmp_path / "diag.jsonl", "sid")
+    ctrl = Controller(["jugador_1"], "sid", darts, diag, tmp_path / "s.toml", detection=cfg())
+    ctrl.H = H
+    return ctrl, _Detection(cfg(), ctrl, diag), darts, diag
+
+
+def read(log):
+    log.flush()
+    return [json.loads(x) for x in log.path.read_text().splitlines()]
+
+
+def feed(det, frames, t0=0):
+    for i, f in enumerate(frames):
+        det.step(to_bgr(f), t0 + (i + 1) * DT)
+
+
+def test_dart_in_camera_becomes_auto_dart(tmp_path):
+    ctrl, det, darts, diag = make(tmp_path)
+    feed(det, [board_frame(i) for i in range(10)] + [draw_dart(board_frame(50 + i), (430, 280), 60) for i in range(10)])
+    (rec,) = [e for e in read(darts) if e["event"] == "dart_scored"]
+    assert rec["origin"] == "auto" and rec["position_source"] == "detected"
+    names = [e["event"] for e in read(diag)]
+    assert "detector_ready" in names and "watcher_reset" in names and "dart_detected" in names
+
+
+def test_takeout_in_camera_fills_turn(tmp_path):
+    ctrl, det, darts, diag = make(tmp_path)
+    occl = []
+    for i in range(5):
+        f = board_frame(80 + i)
+        f[100:600, 150:650] = 250
+        occl.append(f)
+    feed(det, [board_frame(i) for i in range(10)] + [draw_dart(board_frame(50 + i), (430, 280), 60) for i in range(10)]
+         + occl + [board_frame(90 + i) for i in range(10)])
+    sectors = [e["sector"] for e in read(darts) if e["event"] == "dart_scored"]
+    assert len(sectors) == 3 and sectors[1:] == ["0", "0"]
+    assert any(e["event"] == "takeout_detected" and e["filled"] == 2 for e in read(diag))
+
+
+def test_disabled_detection_does_nothing(tmp_path):
+    ctrl, _, darts, diag = make(tmp_path)
+    det = _Detection(cfg(enabled=False), ctrl, diag)
+    feed(det, [board_frame(i) for i in range(5)] + [draw_dart(board_frame(50 + i), (430, 280), 60) for i in range(10)])
+    assert [e["event"] for e in read(darts)] == ["game_started"]
+
+
+def test_capture_saves_dart_and_takeout_cases(tmp_path):
+    from dartscore.fixtures import CaptureWriter, list_cases, load_case
+
+    ctrl, _, darts, diag = make(tmp_path)
+    ctrl.calib_pts = [(400 + x, 350 - y) for x, y in __import__("dartscore.board", fromlist=["x"]).CALIBRATION_POINTS_MM]
+    det = _Detection(cfg(), ctrl, diag, capture=CaptureWriter(tmp_path / "cap", "sid"))
+    occl = []
+    for i in range(5):
+        f = board_frame(80 + i)
+        f[100:600, 150:650] = 250
+        occl.append(f)
+    feed(det, [board_frame(i) for i in range(10)] + [draw_dart(board_frame(50 + i), (430, 280), 60) for i in range(10)]
+         + occl + [board_frame(90 + i) for i in range(10)])
+    cases = [load_case(d) for d in list_cases(tmp_path / "cap")]
+    assert [c.kind for c in cases] == ["dart", "takeout"]
+    assert cases[0].expected_sector == ctrl.records[0]["sector"]
+    assert cases[0].before.shape == cases[0].after.shape
+
+
+
+def test_frame_size_change_rebuilds_without_error(tmp_path):
+    import cv2
+    ctrl, det, darts, diag = make(tmp_path)
+    feed(det, [board_frame(i) for i in range(5)])
+    small = cv2.resize(to_bgr(board_frame(9)), (640, 560))
+    det.safe_step(small, 99 * DT)
+    det.safe_step(small, 100 * DT)
+    assert det.geom.roi[2] <= 640
+    assert not any(e["event"] == "detection_error" for e in read(diag))
+
+
+def test_detection_error_is_logged_once_and_swallowed(tmp_path):
+    ctrl, det, darts, diag = make(tmp_path)
+    feed(det, [board_frame(i) for i in range(3)])
+
+    def boom(*a, **k):
+        raise RuntimeError("falla de prueba")
+
+    det.watcher.update = boom
+    assert det.safe_step(to_bgr(board_frame(10)), 10 * DT) is None
+    det.watcher.update = boom  # aunque falle otra vez enseguida, no se registra de nuevo
+    det.safe_step(to_bgr(board_frame(11)), 11 * DT)
+    det.watcher.update = boom
+    det.safe_step(to_bgr(board_frame(12)), 12 * DT)
+    errs = [e for e in read(diag) if e["event"] == "detection_error"]
+    assert len(errs) == 1 and "falla de prueba" in errs[0]["error"]
+
+
+def test_camera_recovered_with_darts_keeps_empty(tmp_path):
+    ctrl, det, darts, diag = make(tmp_path)
+    feed(det, [board_frame(i) for i in range(10)] + [draw_dart(board_frame(50 + i), (430, 280), 60) for i in range(10)])
+    assert ctrl.darts_since_takeout == 1
+    det.camera_recovered = True
+    feed(det, [draw_dart(board_frame(70 + i), (430, 280), 60) for i in range(2)], t0=30 * DT)
+    assert det.watcher._maybe_darts is True
+
+
+def test_scene_change_warns_to_recalibrate(tmp_path):
+    import numpy as np
+    ctrl, det, darts, diag = make(tmp_path)
+    n = int(cfg().occluded_rebaseline_s * 20) + 5
+    feed(det, [np.full_like(board_frame(0), 3)] + [board_frame(100 + i) for i in range(n)])
+    assert ctrl.message_is_error and "K" in ctrl.message
+
+
+def test_collection_pauses_detection_and_resumes_with_empty_board(tmp_path):
+    ctrl, det, darts, diag = make(tmp_path)
+    feed(det, [board_frame(i) for i in range(10)])
+    ctrl.handle_key(ord("r"))  # empieza la recolección
+    # la mano y los dardos se mueven frente a la diana: nada se anota
+    feed(det, [board_frame(20 + i) for i in range(5)]
+         + [draw_dart(board_frame(25 + i), (430, 280), 60) for i in range(10)], t0=10 * DT)
+    assert [e["event"] for e in read(darts) if e["event"] == "dart_scored"] == []
+    ctrl.handle_key(ord("r"))  # termina: lo que se ve ahora es la diana vacía
+    feed(det, [draw_dart(board_frame(40 + i), (430, 280), 60) for i in range(10)], t0=30 * DT)
+    assert [e for e in read(darts) if e["event"] == "dart_scored"] == []
+    resets = [e for e in read(diag) if e["event"] == "watcher_reset"]
+    assert resets[-1]["reason"] == "requested" and resets[-1]["empty"] is True
+    # un dardo nuevo después de reanudar sí se detecta
+    feed(det, [draw_dart(draw_dart(board_frame(60 + i), (430, 280), 60), (360, 420), 120) for i in range(10)],
+         t0=40 * DT)
+    assert len([e for e in read(darts) if e["event"] == "dart_scored"]) == 1

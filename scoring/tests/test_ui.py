@@ -41,3 +41,30 @@ def test_overlay_has_rings_sectors_and_labels():
     assert len(ov["lines"]) == 6 + 20 and len(ov["labels"]) == 20
     label, (u, v) = ov["labels"][0]
     assert label == "20" and abs(u - 960) < 1e-6 and v < 540  # el 20 queda arriba
+
+
+def test_render_draws_detected_darts(tmp_path):
+    from dartscore.board import parse_hit
+    from dartscore.proposal import Proposal
+    from synth import cfg
+
+    log = EventLog(tmp_path / "d.jsonl", "sid")
+    ctrl = Controller(["jugador_1"], "sid", log, log, tmp_path / "s.toml", detection=cfg())
+    ctrl.auto_dart(Proposal(parse_hit("T20"), (0.0, 103.0), 0.9, None, (960.0, 400.0), "heuristic_v0"), 1)
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    lay = layout((1920, 1080), 1280)
+    img = render(frame, ctrl, lay, None, "ok", {})
+    u, v = int(960 * lay.scale), int(400 * lay.scale)
+    patch = img[v - 15:v + 15, u - 15:u + 15]
+    yellow = (patch[..., 0] < 50) & (patch[..., 1] > 180) & (patch[..., 2] > 180)
+    assert yellow.any()
+
+
+def test_panel_shows_collection(tmp_path):
+    ctrl = make_ctrl(tmp_path)
+    lay = layout((1920, 1080), 1280)
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    before = render(frame, ctrl, lay, None, "ok", {})
+    ctrl.handle_key(ord("r"))
+    after = render(frame, ctrl, lay, None, "ok", {})
+    assert not np.array_equal(before[:, lay.view_w:], after[:, lay.view_w:])

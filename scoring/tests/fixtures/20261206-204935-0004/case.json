@@ -1,0 +1,33 @@
+{
+  "kind": "dart",
+  "calibration_points_px": [
+    [
+      449.42857142857144,
+      114.28571428571429
+    ],
+    [
+      712.2857142857142,
+      395.42857142857144
+    ],
+    [
+      518.0,
+      708.5714285714286
+    ],
+    [
+      211.71428571428567,
+      436.57142857142856
+    ]
+  ],
+  "expected_sector": "S7",
+  "expected_tip_px": [
+    339.1,
+    617.7
+  ],
+  "notes": "tanda 1; confirmado por la persona",
+  "source_session": "20261206-204935",
+  "detected_sector": "S7",
+  "detected_tip_px": [
+    340.0,
+    610.6
+  ]
+}

@@ -1,0 +1,318 @@
+{
+  "cases": {
+    "20261206-145303-0086": {
+      "name": "20261206-145303-0086",
+      "passed": true,
+      "got_sector": "S20",
+      "tip_error_px": 44.76,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S20"
+    },
+    "20261206-145303-0087": {
+      "name": "20261206-145303-0087",
+      "passed": true,
+      "got_sector": "S5",
+      "tip_error_px": 0.8,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S5"
+    },
+    "20261206-145303-0088": {
+      "name": "20261206-145303-0088",
+      "passed": false,
+      "got_sector": null,
+      "tip_error_px": null,
+      "kind_got": "none",
+      "kind": "dart",
+      "expected_sector": "S20"
+    },
+    "20261206-145303-0089": {
+      "name": "20261206-145303-0089",
+      "passed": false,
+      "got_sector": null,
+      "tip_error_px": null,
+      "kind_got": "not_empty",
+      "kind": "takeout",
+      "expected_sector": null
+    },
+    "20261206-204935-0002": {
+      "name": "20261206-204935-0002",
+      "passed": true,
+      "got_sector": "S9",
+      "tip_error_px": 47.41,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S9"
+    },
+    "20261206-204935-0003": {
+      "name": "20261206-204935-0003",
+      "passed": true,
+      "got_sector": "S4",
+      "tip_error_px": 5.84,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S4"
+    },
+    "20261206-204935-0004": {
+      "name": "20261206-204935-0004",
+      "passed": true,
+      "got_sector": "S7",
+      "tip_error_px": 7.16,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S7"
+    },
+    "20261206-204935-0005": {
+      "name": "20261206-204935-0005",
+      "passed": false,
+      "got_sector": null,
+      "tip_error_px": null,
+      "kind_got": "not_empty",
+      "kind": "takeout",
+      "expected_sector": null
+    },
+    "20261206-204935-0006": {
+      "name": "20261206-204935-0006",
+      "passed": true,
+      "got_sector": "S18",
+      "tip_error_px": 1.21,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S18"
+    },
+    "20261206-204935-0007": {
+      "name": "20261206-204935-0007",
+      "passed": true,
+      "got_sector": "S4",
+      "tip_error_px": 12.64,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S4"
+    },
+    "20261206-204935-0008": {
+      "name": "20261206-204935-0008",
+      "passed": false,
+      "got_sector": "S6",
+      "tip_error_px": 11.06,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S10"
+    },
+    "20261206-204935-0009": {
+      "name": "20261206-204935-0009",
+      "passed": true,
+      "got_sector": null,
+      "tip_error_px": null,
+      "kind_got": "none",
+      "kind": "no_dart",
+      "expected_sector": null
+    },
+    "20261206-204935-0011": {
+      "name": "20261206-204935-0011",
+      "passed": true,
+      "got_sector": null,
+      "tip_error_px": null,
+      "kind_got": "none",
+      "kind": "no_dart",
+      "expected_sector": null
+    },
+    "20261206-212445-0007": {
+      "name": "20261206-212445-0007",
+      "passed": true,
+      "got_sector": null,
+      "tip_error_px": null,
+      "kind_got": "projection",
+      "kind": "no_dart",
+      "expected_sector": null
+    },
+    "20261206-212445-0010": {
+      "name": "20261206-212445-0010",
+      "passed": true,
+      "got_sector": null,
+      "tip_error_px": null,
+      "kind_got": "projection",
+      "kind": "no_dart",
+      "expected_sector": null
+    },
+    "20261212-190544-0017": {
+      "name": "20261212-190544-0017",
+      "passed": true,
+      "got_sector": "S2",
+      "tip_error_px": 3.26,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S2"
+    },
+    "20261212-192542-0003": {
+      "name": "20261212-192542-0003",
+      "passed": true,
+      "got_sector": "S20",
+      "tip_error_px": 6.65,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S20"
+    },
+    "20261212-192542-0004": {
+      "name": "20261212-192542-0004",
+      "passed": true,
+      "got_sector": "S17",
+      "tip_error_px": 4.12,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S17"
+    },
+    "20261212-192542-0005": {
+      "name": "20261212-192542-0005",
+      "passed": false,
+      "got_sector": "0",
+      "tip_error_px": 101.43,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S10"
+    },
+    "20261212-192542-0006": {
+      "name": "20261212-192542-0006",
+      "passed": false,
+      "got_sector": "S15",
+      "tip_error_px": 29.42,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S10"
+    },
+    "20261212-192542-0007": {
+      "name": "20261212-192542-0007",
+      "passed": false,
+      "got_sector": "S20",
+      "tip_error_px": 7.36,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S1"
+    },
+    "20261212-192542-0008": {
+      "name": "20261212-192542-0008",
+      "passed": true,
+      "got_sector": "S2",
+      "tip_error_px": 153.32,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S2"
+    },
+    "20261212-192542-0009": {
+      "name": "20261212-192542-0009",
+      "passed": false,
+      "got_sector": "S6",
+      "tip_error_px": 146.55,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S10"
+    },
+    "20261212-192542-0011": {
+      "name": "20261212-192542-0011",
+      "passed": true,
+      "got_sector": "S4",
+      "tip_error_px": 115.07,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S4"
+    },
+    "20261212-192542-0012": {
+      "name": "20261212-192542-0012",
+      "passed": false,
+      "got_sector": "0",
+      "tip_error_px": 160.53,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S5"
+    },
+    "20261212-192542-0013": {
+      "name": "20261212-192542-0013",
+      "passed": true,
+      "got_sector": "T12",
+      "tip_error_px": 31.11,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "T12"
+    },
+    "20261212-192542-0015": {
+      "name": "20261212-192542-0015",
+      "passed": false,
+      "got_sector": "0",
+      "tip_error_px": 147.75,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S10"
+    },
+    "20261212-192542-0017": {
+      "name": "20261212-192542-0017",
+      "passed": true,
+      "got_sector": "S9",
+      "tip_error_px": 0.71,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S9"
+    },
+    "20261212-192542-0020": {
+      "name": "20261212-192542-0020",
+      "passed": true,
+      "got_sector": "S19",
+      "tip_error_px": 2.02,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S19"
+    },
+    "20261212-195041-0008": {
+      "name": "20261212-195041-0008",
+      "passed": false,
+      "got_sector": "S19",
+      "tip_error_px": 17.6,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S7"
+    },
+    "20261212-195041-0013": {
+      "name": "20261212-195041-0013",
+      "passed": false,
+      "got_sector": "S6",
+      "tip_error_px": 53.24,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S15"
+    },
+    "20261212-195041-0014": {
+      "name": "20261212-195041-0014",
+      "passed": false,
+      "got_sector": "S13",
+      "tip_error_px": 47.68,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S6"
+    },
+    "20261212-195041-0020": {
+      "name": "20261212-195041-0020",
+      "passed": false,
+      "got_sector": "T3",
+      "tip_error_px": 90.71,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S3"
+    },
+    "20261212-195041-0022": {
+      "name": "20261212-195041-0022",
+      "passed": false,
+      "got_sector": "S14",
+      "tip_error_px": 37.45,
+      "kind_got": "dart",
+      "kind": "dart",
+      "expected_sector": "S5"
+    }
+  },
+  "summary": {
+    "n": 34,
+    "accuracy_pct": 53.6,
+    "accuracy_td_pct": 100.0,
+    "false_dart_pct": 0.0,
+    "takeout_ok_pct": 0.0,
+    "tip_error_px_median": 29.42
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "kind": "dart",
+  "calibration_points_px": [
+    [
+      318.28571428571433,
+      99.42857142857144
+    ],
+    [
+      567.4285714285713,
+      241.14285714285717
+    ],
+    [
+      398.2857142857142,
+      440.0
+    ],
+    [
+      142.28571428571433,
+      282.2857142857143
+    ]
+  ],
+  "expected_sector": "S20",
+  "expected_tip_px": [
+    351.3,
+    237.5
+  ],
+  "notes": "sencillo 20; punta sin clic de corrección (expected_tip_px null)",
+  "source_session": "20261206-145303",
+  "detected_sector": "S20",
+  "detected_tip_px": [
+    360.75,
+    193.75
+  ]
+}

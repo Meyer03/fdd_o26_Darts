@@ -1,0 +1,33 @@
+{
+  "kind": "dart",
+  "calibration_points_px": [
+    [
+      557.8571428571429,
+      148.57142857142858
+    ],
+    [
+      889.2857142857142,
+      493.7142857142857
+    ],
+    [
+      642.4285714285714,
+      873.1428571428571
+    ],
+    [
+      258.42857142857144,
+      518.8571428571429
+    ]
+  ],
+  "expected_sector": "S5",
+  "expected_tip_px": [
+    588.1,
+    456.3
+  ],
+  "notes": "punta lejos del dardo: se detectó S14 (corregido a mano)",
+  "source_session": "20261212-195041",
+  "detected_sector": "S14",
+  "detected_tip_px": [
+    555.2,
+    474.2
+  ]
+}

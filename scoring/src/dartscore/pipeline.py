@@ -6,6 +6,8 @@ record_dart aplica el dardo a la partida y arma el registro de dominio `dart_sco
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from dartscore.board import Hit, segment_center_mm
 from dartscore.game501 import GameState, apply_dart
 
@@ -73,3 +75,33 @@ def undo(history: list[GameState]) -> GameState:
     if len(history) > 1:
         history.pop()
     return history[-1]
+
+
+@dataclass(frozen=True)
+class DartInput:
+    """Lo necesario para (re)anotar un dardo por record_dart. tip_px y alternative solo los usa la app."""
+
+    hit: Hit
+    origin: str
+    confidence: float | None
+    board_xy_mm: tuple[float, float] | None
+    detected_t_ns: int
+    tip_px: tuple[float, float] | None = None
+    alternative: Hit | None = None
+
+
+def replay(base: GameState, inputs: list[DartInput], *, session_id: str,
+           first_seq: int) -> tuple[list[GameState], list[dict]]:
+    """Re-aplica dardos en orden desde `base`, cada uno por record_dart (corrección de un dardo
+    anterior del turno). Se detiene al terminar el turno (bust, tercer dardo o cierre): los
+    dardos sobrantes eran del mismo jugador y no pasan al siguiente."""
+    states, records, state = [], [], base
+    for i, d in enumerate(inputs):
+        if records and records[-1]["turn_over"]:
+            break
+        state, record = record_dart(state, d.hit, session_id=session_id, throw_seq=first_seq + i,
+                                    origin=d.origin, confidence=d.confidence, board_xy_mm=d.board_xy_mm,
+                                    t_mono_ns=d.detected_t_ns)
+        states.append(state)
+        records.append(record)
+    return states, records

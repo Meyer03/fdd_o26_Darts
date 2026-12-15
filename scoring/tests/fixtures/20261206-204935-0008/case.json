@@ -1,0 +1,33 @@
+{
+  "kind": "dart",
+  "calibration_points_px": [
+    [
+      449.42857142857144,
+      114.28571428571429
+    ],
+    [
+      712.2857142857142,
+      395.42857142857144
+    ],
+    [
+      518.0,
+      708.5714285714286
+    ],
+    [
+      211.71428571428567,
+      436.57142857142856
+    ]
+  ],
+  "expected_sector": "S10",
+  "expected_tip_px": [
+    549.1,
+    443.5
+  ],
+  "notes": "tanda 2; era 10, se detectó S6 con S10 como alternativa (borde 6/10)",
+  "source_session": "20261206-204935",
+  "detected_sector": "S6",
+  "detected_tip_px": [
+    551.3333333333334,
+    432.6666666666667
+  ]
+}

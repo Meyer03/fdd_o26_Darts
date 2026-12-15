@@ -1,6 +1,6 @@
 # Estado de scoring/
 
-Plan vigente: `docs/superpowers/plans/2026-12-06-scoring-dia2.md` (día 1: `docs/superpowers/plans/2026-12-03-scoring-dia1.md`)
+Plan vigente: `docs/superpowers/plans/2026-12-15-scoring-dia3-dos-camaras.md` (diseño: `docs/superpowers/specs/2026-12-15-scoring-dos-camaras-design.md`; día 2: `docs/superpowers/plans/2026-12-06-scoring-dia2.md`; día 1: `docs/superpowers/plans/2026-12-03-scoring-dia1.md`)
 Formato de eventos para `coach/`: `docs/2026-12-03-formato-eventos-dardos.md`
 
 ## Día 2 — 2026-12-06 (en curso: falta la sesión de casos fijos con ≥ 40 dardos)

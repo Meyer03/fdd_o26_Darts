@@ -83,3 +83,49 @@ def test_undo_with_single_state_is_noop():
     s = new_game(["jugador_1"])
     history = [s]
     assert undo(history) == s and history == [s]
+
+
+# --- replay (día 2) ------------------------------------------------------------------------
+from dartscore.pipeline import DartInput, replay  # noqa: E402
+
+
+def din(label, origin="auto", conf=0.9, t=1_000_000_000):
+    return DartInput(parse_hit(label), origin, conf if origin == "auto" else None, None, t)
+
+
+def test_replay_matches_sequential_record():
+    g = new_game(["jugador_1"])
+    states, recs = replay(g, [din("T20"), din("S5"), din("D1")], session_id="sid", first_seq=1)
+    s, expected = g, []
+    for i, label in enumerate(["T20", "S5", "D1"]):
+        s, r = rec(s, label, seq=i + 1, origin="auto", confidence=0.9, t_mono_ns=1_000_000_000)
+        expected.append(r)
+    assert recs == expected and states[-1] == s and len(states) == 3
+
+
+def test_replay_recomputes_bust():
+    g = replace(new_game(["jugador_1", "jugador_2"]), remaining=(40, 501), turn_start=40)
+    states, recs = replay(g, [din("T20"), din("S10"), din("S5")], session_id="sid", first_seq=4)
+    # Revisión final (hallazgo 2): tras el bust los dardos 2 y 3 del mismo jugador no cuentan;
+    # no pasan al siguiente jugador.
+    assert recs[0]["bust"] is True and recs[0]["turn_over"] is True
+    assert len(recs) == 1 and states[-1].remaining == (40, 501) and states[-1].current == 1
+    assert recs[0]["throw_id"] == "sid-0004"
+
+
+def test_replay_stops_at_turn_end_after_third_dart():
+    g = new_game(["jugador_1", "jugador_2"])
+    _, recs = replay(g, [din("S1"), din("S1"), din("S1"), din("0")], session_id="sid", first_seq=1)
+    assert len(recs) == 3 and {r["player"] for r in recs} == {"jugador_1"}
+
+
+def test_replay_keeps_detected_time_and_origin():
+    _, recs = replay(new_game(["jugador_1"]), [din("T20", t=5_000_000_000)], session_id="sid", first_seq=1)
+    assert recs[0]["origin"] == "auto" and recs[0]["confidence"] == 0.9
+    assert recs[0]["detected_t_mono_ms"] == 5000
+
+
+def test_replay_stops_after_checkout():
+    g = replace(new_game(["jugador_1"]), remaining=(32,), turn_start=32)
+    states, recs = replay(g, [din("D16"), din("S1")], session_id="sid", first_seq=1)
+    assert len(recs) == 1 and recs[0]["checkout"] is True and len(states) == 1

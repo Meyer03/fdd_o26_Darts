@@ -1,34 +1,41 @@
 """Estado de la sesión y reacción a teclas y clics. Sin cámara ni ventana: se prueba solo.
 
-La app (app.py) le pasa las teclas y los clics (en píxeles del cuadro original) y dibuja
-lo que este objeto expone. Todo dardo pasa por pipeline.record_dart.
+La app (app.py) le pasa las teclas, los clics (en píxeles del cuadro original) y los dardos
+que propone la detección, y dibuja lo que este objeto expone. Todo dardo pasa por
+pipeline.record_dart (o pipeline.replay, que lo llama) — teclado, clic o detección.
 """
 
 from __future__ import annotations
 
+import math
 import time
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
 
-from dartscore.board import CALIBRATION_LABELS, HELP_TEXT, parse_hit
+from dartscore.board import CALIBRATION_LABELS, HELP_TEXT, MISS_HIT, parse_hit, score_point
 from dartscore.calibration import (
     board_diameter_px,
     compute_homography,
+    image_to_board,
     load_calibration,
     save_calibration,
     viewing_geometry,
 )
+from dartscore.detection_config import DetectionConfig
 from dartscore.eventlog import EventLog
-from dartscore.game501 import START_SCORE, GameState, new_game
-from dartscore.pipeline import record_dart, undo, undone_record
+from dartscore.game501 import DARTS_PER_TURN, START_SCORE, GameState, new_game
+from dartscore.pipeline import DartInput, record_dart, replay, undo, undone_record
+from dartscore.proposal import Proposal
 
 KEY_ENTER = 13
 KEY_ENTER_ALT = 10
 KEY_BACKSPACE = 8
 KEY_DELETE = 127  # macOS manda 127 con la tecla de borrar
 KEY_ESC = 27
+KEY_TAB = 9
+DEFAULT_CLICK_SNAP_PX = 25.0  # sin config de detección (pruebas del día 1)
 INPUT_CHARS = set("0123456789TDSBM")
 MAX_INPUT_LEN = 4
 ESC_CONFIRM_NS = 2_000_000_000  # dos Esc en menos de 2 s para salir
@@ -44,7 +51,9 @@ class Controller:
         settings_path: Path,
         clock_ns: Callable[[], int] = time.monotonic_ns,
         max_viewing_angle_deg: float = 40.0,
+        detection: DetectionConfig | None = None,
     ) -> None:
+        self.detection = detection
         self.max_viewing_angle_deg = max_viewing_angle_deg
         self.view_angle_deg: float | None = None
         self.board_minor_px: float | None = None
@@ -57,6 +66,13 @@ class Controller:
 
         self.history: list[GameState] = []
         self.records: list[dict] = []  # registros dart_scored, en paralelo a history[1:]
+        self.inputs: list[DartInput] = []  # entradas de cada registro, para re-aplicar al corregir
+        self.selected: int | None = None  # dardo que Enter confirma y A reemplaza (resaltado)
+        self.selection_explicit = False  # el texto tecleado solo reemplaza un dardo elegido con Tab
+        self.darts_since_takeout = 0  # dardos nuevos desde el último retiro (para el vigilante)
+        self.watch_reset_needed = True  # la app reinicia el vigilante y lo pone en False
+        self.watch_reset_empty = True  # ¿la diana está vacía al reiniciar? (False tras N: puede haber dardos)
+        self.collecting = False  # recolección (R): la detección se pausa mientras se quitan los dardos
         self.throw_seq = 0
         self.input_text = ""
         self.message = HELP_TEXT
@@ -76,6 +92,7 @@ class Controller:
             except ValueError:
                 self.calib_pts = None
         self.new_game()
+        self.watch_reset_empty = True  # al arrancar se supone la diana vacía
 
     # --- Estado -------------------------------------------------------------------------------
     @property
@@ -88,6 +105,13 @@ class Controller:
     def new_game(self) -> None:
         self.history = [new_game(self.players)]
         self.records = []
+        self.inputs = []
+        self.selected = None
+        self.selection_explicit = False
+        self.darts_since_takeout = 0
+        self.watch_reset_needed = True
+        self.watch_reset_empty = False  # pueden seguir clavados los dardos de la partida anterior
+        self.collecting = False
         self.last_turn = ""
         self.input_text = ""
         self.darts_log.emit("game_started", players=list(self.players), start_score=START_SCORE)
@@ -102,7 +126,12 @@ class Controller:
             return
         self._esc_ns = None
         if key in (KEY_ENTER, KEY_ENTER_ALT):
-            self.submit()
+            if self.input_text:
+                self.submit()
+            else:
+                self.confirm_selected()
+        elif key == KEY_TAB:
+            self.cycle_selection()
         elif key in (KEY_BACKSPACE, KEY_DELETE):
             if self.input_text:
                 self.input_text = self.input_text[:-1]
@@ -115,6 +144,10 @@ class Controller:
             self.start_calibration()
         elif chr(key).lower() == "n" and key < 128:
             self.new_game()
+        elif chr(key).lower() == "a" and key < 128 and self.calibrating is None:
+            self.apply_alternative()
+        elif chr(key).lower() == "r" and key < 128 and self.calibrating is None:
+            self.toggle_collection()
 
     def _on_esc(self) -> None:
         if self.calibrating is not None:
@@ -141,14 +174,21 @@ class Controller:
             self.diag_log.emit("input_rejected", text=text)
             self._say(str(e), error=True)
             return
-        prev = self.state
-        self.throw_seq += 1
-        new_state, record = record_dart(
-            prev, hit, session_id=self.session_id, throw_seq=self.throw_seq, origin="manual",
-            confidence=None, board_xy_mm=None, t_mono_ns=self._clock_ns(),
-        )
-        self.history.append(new_state)
-        self.records.append(record)
+        if self.selected is not None and self.selection_explicit:
+            old = self.inputs[self.selected]
+            self._replace(self.selected, DartInput(hit, "manual", None, None, old.detected_t_ns))
+        else:
+            self._append(DartInput(hit, "manual", None, None, self._clock_ns()))
+
+    # --- Dardos: anotar, reemplazar, confirmar --------------------------------------------------
+    def visible(self) -> list[int]:
+        """Índices de los dardos del último turno anotado (siguen visibles tras el retiro)."""
+        for i in range(len(self.records) - 1, -1, -1):
+            if not self.history[i].darts:
+                return list(range(i, len(self.records)))
+        return []
+
+    def _log_record(self, prev: GameState, record: dict, hit) -> None:
         self.darts_log.emit("dart_scored", **record)
         msg = f"{record['player']}: {hit.label} ({hit.points})"
         if record["turn_over"]:
@@ -165,11 +205,123 @@ class Controller:
             msg = f"GANA {record['player']} con {hit.label}! N = nueva partida."
         self._say(msg)
 
+    def _append(self, d: DartInput) -> None:
+        prev = self.state
+        self.throw_seq += 1
+        new_state, record = record_dart(
+            prev, d.hit, session_id=self.session_id, throw_seq=self.throw_seq, origin=d.origin,
+            confidence=d.confidence, board_xy_mm=d.board_xy_mm, t_mono_ns=d.detected_t_ns,
+        )
+        self.history.append(new_state)
+        self.records.append(record)
+        self.inputs.append(d)
+        self.darts_since_takeout += 1
+        self._log_record(prev, record, d.hit)
+
+    def _replace(self, index: int, new: DartInput) -> None:
+        """Reemplaza el dardo `index` y re-aplica los siguientes del turno, todo por la tubería."""
+        for record in reversed(self.records[index:]):
+            self.darts_log.emit("dart_undone", **undone_record(record))
+        rest = self.inputs[index + 1:]
+        base = self.history[index]
+        del self.history[index + 1:], self.records[index:], self.inputs[index:]
+        states, records = replay(base, [new] + rest, session_id=self.session_id, first_seq=self.throw_seq + 1)
+        self.throw_seq += len(records)
+        for state, record, d in zip(states, records, [new] + rest):
+            prev = self.history[-1]
+            self.history.append(state)
+            self.records.append(record)
+            self.inputs.append(d)
+            self._log_record(prev, record, d.hit)
+        self.selected = None
+        self.selection_explicit = False
+
+    def auto_dart(self, p: Proposal, detected_t_ns: int) -> None:
+        """Dardo propuesto por la detección: se anota al instante con origin="auto" (decisión D6)."""
+        if self.state.winner is not None or self.calibrating is not None:
+            return
+        self._append(DartInput(p.hit, "auto", p.confidence, p.board_xy_mm, detected_t_ns, p.tip_px, p.alternative))
+        if self.input_text:
+            return  # se está tecleando una corrección: no se le cambia el dardo destino
+        self.selected = len(self.records) - 1
+        self.selection_explicit = False
+        alt = f" | A: {p.alternative.label}" if p.alternative else ""
+        self._say(f"Auto: {p.hit.label} {p.confidence:.0%}. Enter ok{alt} | Tab cambia | clic corrige")
+
+    def confirm_selected(self) -> None:
+        if self.selected is None:
+            return
+        record = self.records[self.selected]
+        self.diag_log.emit("dart_confirmed", throw_id=record["throw_id"], sector=record["sector"],
+                           confidence=record["confidence"], origin=record["origin"])
+        self._say(f"Confirmado: {record['sector']}.")
+        self.selected = None
+        self.selection_explicit = False
+
+    def cycle_selection(self) -> None:
+        vis = self.visible()
+        if not vis:
+            self.selected = None
+            return
+        if self.selected not in vis:
+            self.selected = vis[-1]
+        elif self.selection_explicit:
+            self.selected = vis[(vis.index(self.selected) + 1) % len(vis)]
+        self.selection_explicit = True
+        self._say(f"Seleccionado: dardo {vis.index(self.selected) + 1} ({self.records[self.selected]['sector']}).")
+
+    def apply_alternative(self) -> None:
+        if self.selected is None or self.inputs[self.selected].alternative is None:
+            self._say("Este dardo no tiene alternativa.", error=True)
+            return
+        old = self.inputs[self.selected]
+        self._replace(self.selected, DartInput(old.alternative, "manual", None, None, old.detected_t_ns, old.tip_px))
+
+    def takeout(self, t_ns: int, origin: str) -> int:
+        """Retiro de dardos: completa con fallos un turno empezado (rebotes o dardos no vistos)."""
+        filled = 0
+        st = self.state
+        if st.winner is None and 0 < len(st.darts) < DARTS_PER_TURN:
+            conf = (self.detection.miss_fill_confidence if self.detection else None) if origin == "auto" else None
+            for _ in range(DARTS_PER_TURN - len(st.darts)):
+                self._append(DartInput(MISS_HIT, origin, conf, None, t_ns))
+                filled += 1
+        self.darts_since_takeout = 0
+        self.selected = None
+        self.selection_explicit = False
+        self.diag_log.emit("takeout", origin=origin, filled=filled)
+        if filled:
+            self._say(f"Retiro: {filled} fallo(s) anotados. Corrige si hubo dardo.")
+        return filled
+
+    def toggle_collection(self) -> None:
+        """R: el primero cierra el turno y pausa la detección; el segundo la reanuda.
+
+        Al reanudar, lo que ve la cámara se toma como diana vacía. El reinicio se pide desde el
+        primer R; la app lo aplica cuando termina la recolección.
+        """
+        self.watch_reset_needed = True
+        self.watch_reset_empty = True
+        if not self.collecting:
+            self.takeout(self._clock_ns(), "manual")
+            self.collecting = True
+            self.diag_log.emit("collection_started")
+            if not self.message_is_error and not self.message.startswith("Retiro"):
+                self._say("Recolectando: deteccion en pausa. Pulsa R al terminar.")
+        else:
+            self.collecting = False
+            self.diag_log.emit("collection_ended")
+            self._say("Deteccion reanudada con la diana vacia.")
+
     def undo_last(self) -> None:
         if not self.records:
             self._say("No hay dardos que deshacer.")
             return
         record = self.records.pop()
+        self.inputs.pop()
+        self.selected = None
+        self.selection_explicit = False
+        self.darts_since_takeout = max(0, self.darts_since_takeout - 1)
         undo(self.history)
         self.darts_log.emit("dart_undone", **undone_record(record))
         self._say(f"Deshecho: {record['sector']} de {record['player']}.")
@@ -185,6 +337,7 @@ class Controller:
 
     def handle_click(self, u: float, v: float) -> None:
         if self.calibrating is None:
+            self.click_dart(u, v)
             return
         self.calibrating.append((float(u), float(v)))
         n = len(self.calibrating)
@@ -201,6 +354,9 @@ class Controller:
         w, h = self.frame_size or (0, 0)
         save_calibration(self.settings_path, pts, w, h)
         self.calib_pts, self.H = pts, H
+        self.collecting = False
+        self.watch_reset_needed = True
+        self.watch_reset_empty = True
         diameter = board_diameter_px(pts)
         angle, major, minor = viewing_geometry(H)
         self.view_angle_deg, self.board_minor_px = angle, minor
@@ -213,3 +369,27 @@ class Controller:
                       f"max {self.max_viewing_angle_deg:.0f}). Acercala al frente y pulsa K.", error=True)
         else:
             self._say(f"Calibracion guardada. Diana: {minor:.0f} px (lado corto), angulo {angle:.0f} grados.")
+
+    # --- Corrección con clic ------------------------------------------------------------------
+    def click_dart(self, u: float, v: float) -> None:
+        """Clic sobre la imagen: reemplaza el dardo visible más cercano o anota uno nuevo."""
+        if self.H is None:
+            return  # sin calibración un clic no puede puntuar
+        if self.state.winner is not None and not self.visible():
+            return
+        xy = image_to_board(self.H, u, v)
+        hit = score_point(*xy)
+        snap = self.detection.click_snap_px if self.detection else DEFAULT_CLICK_SNAP_PX
+        near = [(math.dist((u, v), self.inputs[i].tip_px), i) for i in self.visible()
+                if self.inputs[i].tip_px is not None]
+        near = [(d, i) for d, i in near if d <= snap]
+        filled = [i for i in self.visible() if self.inputs[i].hit == MISS_HIT
+                  and self.inputs[i].tip_px is None and self.inputs[i].board_xy_mm is None]
+        if near:
+            i = min(near)[1]
+            self._replace(i, DartInput(hit, "manual", None, xy, self.inputs[i].detected_t_ns, (u, v)))
+        elif filled:  # un fallo puesto al retirar: el clic dice dónde cayó ese dardo
+            i = filled[0]
+            self._replace(i, DartInput(hit, "manual", None, xy, self.inputs[i].detected_t_ns, (u, v)))
+        elif self.state.winner is None:
+            self._append(DartInput(hit, "manual", None, xy, self._clock_ns(), (u, v)))

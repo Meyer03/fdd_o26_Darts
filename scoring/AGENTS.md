@@ -2,7 +2,7 @@
 
 Estas reglas se suman a los principios comunes de `docs/2026-12-03-principios-arquitectura.md` y solo aplican dentro de `scoring/`. No repiten lo que ya dicen los principios comunes (logging JSONL, lógica determinista, ejecución local, hilos, respaldo manual): aquí solo se concretan para el puntaje.
 
-Objetivo de la entrega (3 días): jugar una partida completa de 501 (3 dardos por turno, 1 o más jugadores) con el marcador correcto, usando una o dos cámaras fijas que miran la diana (dos desde el día 3). Referencia técnica: DeepDarts (McNally et al., 2021), https://github.com/wmcnally/deep-darts.
+Objetivo de la entrega (3 días): jugar una partida completa de 501 (3 dardos por turno, 1 o más jugadores) con el marcador correcto, usando una o dos cámaras fijas que miran la diana (dos desde el día 3). Referencia técnica: DeepDarts (McNally et al., 2021), https://github.com/wmcnally/deep-darts. El 2026-12-14 se decidió no usar sus pesos: la detección es la heurística de diferencia de imagen.
 
 ## S1. Planear antes de ejecutar
 
@@ -27,7 +27,7 @@ Solo una persona puede cambiarlas.
 
 - Calibración por 4 clics y homografía con OpenCV. Puntaje por distancia y ángulo usando las medidas oficiales BDO/WDF. Reglas de 501: bust, cierre con doble, 3 dardos por turno. Todo esto son funciones puras con pruebas en `scoring/tests`.
 - Las medidas del reglamento son constantes con nombre. Los umbrales de detección van en `scoring/config.toml`. La calibración de cada salón va en `*.local.toml`.
-- La red de DeepDarts (o la heurística de respaldo) solo localiza la punta del dardo. Nunca decide puntos ni reglas.
+- La heurística de diferencia de imagen (o cualquier red que la sustituya) solo localiza la punta del dardo. Nunca decide puntos ni reglas.
 
 ## S4. La partida nunca se detiene
 
@@ -38,7 +38,7 @@ Solo una persona puede cambiarlas.
 
 - **Línea base:** el % de dardos que hubo que corregir a mano por partida. Se mide con los eventos del registro (`origin` automático o manual).
 - Cada falla real de detección se guarda como caso fijo (cuadro de la diana + resultado esperado) en `scoring/tests/fixtures/`. Es una excepción a la regla de "sin imágenes": solo entran cuadros de la diana, sin personas, elegidos a propósito.
-- Los casos de dos cámaras van en `scoring/tests/fixtures_pair/` con la misma regla de privacidad; `scoring/tests/fixtures/` no se modifica.
+- Los casos de dos cámaras irán en `scoring/tests/fixtures_pair/` con la misma regla de privacidad (todavía no existe: los pares viven en `logs/`); `scoring/tests/fixtures/` no se modifica.
 - Después de cada cambio en la detección se vuelven a correr todos los casos fijos.
 - No modifiques pruebas ni casos para que pasen, y no hardcodees respuestas. Un cambio legítimo a una prueba se justifica en el PR por separado.
 

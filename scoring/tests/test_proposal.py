@@ -42,3 +42,14 @@ def test_hit_matches_score_point():
     for _ in range(50):
         p = propose(img(rng.uniform(-180, 180), rng.uniform(-180, 180)), H, 3.0)
         assert p.hit == score_point(*p.board_xy_mm)
+
+
+def test_propose_board_matches_propose_at_center():
+    from dartscore.proposal import propose_board
+    import synth
+    p = propose_board((0.0, 0.0), synth.H, 2.0)
+    assert p.hit.label == "50" and p.method == "pair"
+    t = propose_board((0.0, 103.0), synth.H, 2.0)
+    assert t.hit.label == "T20" and t.confidence == 1.0
+    edge = propose_board((0.0, 99.0), synth.H, 2.0)  # borde interior del triple
+    assert edge.confidence < 1.0 and edge.alternative is not None

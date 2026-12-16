@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from dartscore.board import Hit, score_point
-from dartscore.calibration import image_to_board
+from dartscore.calibration import board_to_image, image_to_board
 
 CONFIDENCE_DECIMALS = 2
 
@@ -42,3 +42,18 @@ def propose(tip_px: tuple[float, float], H: np.ndarray, uncertainty_px: float, q
     others = Counter(h for h in around if h != hit)
     alternative = others.most_common(1)[0][0] if others else None
     return Proposal(hit, xy, round(agree * quality, CONFIDENCE_DECIMALS), alternative, (u, v), method)
+
+
+def propose_board(xy_mm: tuple[float, float], H: np.ndarray, uncertainty_mm: float, quality: float = 1.0,
+                  method: str = "pair", samples: int = 16) -> Proposal:
+    """Como propose, pero desde un punto ya en mm (fusión de dos cámaras): la confianza y la
+    alternativa salen de un círculo de uncertainty_mm alrededor del punto, en la diana."""
+    x, y = xy_mm
+    hit = score_point(x, y)
+    around = [score_point(x + uncertainty_mm * math.cos(2 * math.pi * k / samples),
+                          y + uncertainty_mm * math.sin(2 * math.pi * k / samples)) for k in range(samples)]
+    agree = (1 + sum(h == hit for h in around)) / (1 + samples)
+    others = Counter(h for h in around if h != hit)
+    alternative = others.most_common(1)[0][0] if others else None
+    tip_px = tuple(float(c) for c in board_to_image(H, x, y))
+    return Proposal(hit, (x, y), round(agree * quality, CONFIDENCE_DECIMALS), alternative, tip_px, method)

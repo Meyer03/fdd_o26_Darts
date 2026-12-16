@@ -4,6 +4,7 @@ Con la punta real, `evaluate` mide el error de la punta en píxeles (tip_error_p
 sector. La persona da un clic donde el dardo entra a la diana; la herramienta no decide nada.
 
 Uso (desde scoring/):  PYTHONPATH=src .venv/bin/python -m dartscore.label_tips tests/fixtures [--all] [--cases a,b]
+       Pares (día 3):  ... -m dartscore.label_tips logs/<sesión>/captures_pair --pairs   (se marcan cam1 y cam2)
 
 Teclas: clic = marcar la punta | Enter o Espacio = guardar y seguir | Tab = ver antes/después
         W/A/S/D = mover la ventana
@@ -23,7 +24,7 @@ from dartscore.analyze import analyze_change
 from dartscore.board import score_point
 from dartscore.calibration import image_to_board
 from dartscore.evaluate import default_config
-from dartscore.fixtures import list_cases, load_case
+from dartscore.fixtures import list_cases, list_pairs, load_case
 from dartscore.vision import board_geometry, crop_gray
 
 WINDOW = "Punta real"
@@ -80,15 +81,24 @@ def _dart_center(case_dir: Path) -> tuple[float, float] | None:
     return float(xs.mean()) + geom.roi[0], float(ys.mean()) + geom.roi[1]
 
 
-def label(root: Path, redo: bool, only: set[str] | None = None) -> int:
+def cases_to_label(root: Path, redo: bool, only: set[str] | None = None, pairs: bool = False) -> list:
+    """(carpeta, case.json) de los casos a marcar. Con pairs, cam1 y cam2 de cada par, en orden."""
+    dirs = ([p / c for p in list_pairs(root) for c in ("cam1", "cam2") if (p / c / "case.json").exists()]
+            if pairs else list_cases(root))
     cases = []
-    for d in list_cases(root):
+    for d in dirs:
         meta = json.loads((d / "case.json").read_text())
+        name = d.parent.name if pairs else d.name
         if only is not None:
-            if d.name in only:
+            if name in only:
                 cases.append((d, meta))
         elif meta["kind"] == "dart" and (redo or meta.get("expected_tip_px") is None):
             cases.append((d, meta))
+    return cases
+
+
+def label(root: Path, redo: bool, only: set[str] | None = None, pairs: bool = False) -> int:
+    cases = cases_to_label(root, redo, only, pairs)
     state = {"click": None, "win": None}
 
     def on_mouse(event, x, y, _flags, _param):
@@ -111,7 +121,8 @@ def label(root: Path, redo: bool, only: set[str] | None = None) -> int:
         while move == 0:
             img = before if show_before else after
             at = score_point(*image_to_board(H, *state["click"])).label if state["click"] is not None else "-"
-            header = (f"{i + 1}/{len(cases)}  {d.name}  esperado {meta.get('expected_sector')}  clic {at}"
+            name = f"{d.parent.name} camara {d.name[-1]}" if pairs else d.name
+            header = (f"{i + 1}/{len(cases)}  {name}  esperado {meta.get('expected_sector')}  clic {at}"
                       f"  ({'ANTES' if show_before else 'despues'})")
             cv2.imshow(WINDOW, _render(img, state["win"], state["click"], header))
             k = cv2.waitKey(30) & 0xFF
@@ -144,9 +155,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("root", type=Path)
     ap.add_argument("--all", action="store_true", help="volver a marcar también los que ya tienen punta")
     ap.add_argument("--cases", help="solo estos casos, separados por coma (p. ej. 20261212-192542-0008,...)")
+    ap.add_argument("--pairs", action="store_true", help="la raíz tiene pares de dos cámaras: marcar cam1 y cam2")
     args = ap.parse_args(argv)
     only = set(args.cases.split(",")) if args.cases else None
-    print(f"Puntas guardadas: {label(args.root, args.all, only)}")
+    print(f"Puntas guardadas: {label(args.root, args.all, only, args.pairs)}")
     return 0
 
 

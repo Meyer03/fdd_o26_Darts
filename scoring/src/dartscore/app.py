@@ -6,6 +6,7 @@ Arranque (desde scoring/):  PYTHONPATH=src .venv/bin/python -m dartscore --playe
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import platform
 import statistics
@@ -26,7 +27,8 @@ from dartscore.detection_config import load_detection_config, load_fusion_config
 from dartscore.eventlog import EventLog, new_session_id, write_current_session
 from dartscore.fixtures import CaptureWriter
 from dartscore.pairing import PairDecision, PairWaiter, SecondView
-from dartscore.proposal import propose
+from dartscore.fusion import fuse, view_tip
+from dartscore.proposal import propose, propose_board
 from dartscore.ui import board_overlay, layout2, render_views, screen_views, window_to_frame
 from dartscore.vision import board_geometry, crop_bgr, crop_gray
 from dartscore.watcher import BoardWatcher, DartLanded, Rejected, Takeout
@@ -433,7 +435,7 @@ class _Detection:
             self._ref2_bgr = self._latest2_bgr
 
     def _resolve(self, d: PairDecision | None) -> None:
-        """El dardo de la cámara 1 ya tiene lo que vio la cámara 2: se anota (método cam1) y se registra."""
+        """El dardo de la cámara 1 ya tiene lo que vio la cámara 2: se decide con las dos (Tarea 9) y se registra."""
         if d is None or self._pending is None:
             return
         pending, self._pending = self._pending, None
@@ -441,17 +443,23 @@ class _Detection:
         ref2_before = self._ref2_bgr
         self._track_ref2()
         r = ev.result
-        p = propose(r.tip_px, ctrl.H, self.cfg.tip_uncertainty_px, r.quality)
+        c2 = d.cam2
+        dart2 = c2 is not None and c2.kind == "dart"
+        p, f = self._decide(r, c2 if dart2 and ctrl.H2 is not None else None)
         n = len(ctrl.records)
         ctrl.auto_dart(p, ev.t_ns)
+        if self._camera2_lost:  # que el aviso no se pierda bajo el mensaje del dardo
+            ctrl._say(f"{ctrl.message} | Camara 2 perdida", error=ctrl.message_is_error)
         throw_id = ctrl.records[-1]["throw_id"] if len(ctrl.records) > n else None
         self.diag.emit("dart_detected", throw_id=throw_id, tip_px=[round(c, 1) for c in r.tip_px],
                        area_mm2=round(r.area_mm2, 1), elongation=round(r.elongation, 2), quality=round(r.quality, 2),
                        sector=p.hit.label, confidence=p.confidence,
                        alternative=p.alternative.label if p.alternative else None, method=p.method,
-                       detect_ms=pending["ms"])
-        c2 = d.cam2
-        dart2 = c2 is not None and c2.kind == "dart"
+                       detect_ms=pending["ms"], fusion_method=self.fusion.method,
+                       fusion_source=f.source if f else "cam1",
+                       spread_mm=round(f.spread_mm, 1) if f and f.spread_mm is not None else None,
+                       cross_deg=round(f.cross_deg, 1) if f and f.cross_deg is not None else None,
+                       camera2_kind=d.camera2_kind)
         self.diag.emit("dart_pair", throw_id=throw_id, waited_ms=d.waited_ms, camera2_kind=d.camera2_kind,
                        cam2_tip_px=[round(c, 1) for c in c2.tip_px] if dart2 else None,
                        cam2_area_mm2=round(c2.area_mm2, 1) if dart2 else None,
@@ -466,6 +474,24 @@ class _Detection:
             self.capture_pair.add_pair(cam1, cam2, record_index=len(ctrl.records) - 1 if throw_id else None,
                                        detected_sector=p.hit.label,
                                        extra={"waited_ms": d.waited_ms, "camera2_kind": d.camera2_kind})
+
+    def _decide(self, r, c2):
+        """Propuesta del dardo con las dos cámaras (fusion.fuse); sin la cámara 2 y con método cam1, la de hoy."""
+        ctrl, fus = self.ctrl, self.fusion
+        v1 = view_tip(r, ctrl.H)
+        v2 = view_tip(c2, ctrl.H2) if c2 is not None else None
+        if v2 is None and fus.method == "cam1":
+            return propose(r.tip_px, ctrl.H, self.cfg.tip_uncertainty_px, r.quality), None
+        f = fuse(v1, v2, fus)
+        if f is None:
+            return propose(r.tip_px, ctrl.H, self.cfg.tip_uncertainty_px, r.quality), None
+        used = {"cam1": [v1], "cam2": [v2]}.get(f.source, [v1, v2])
+        quality = max(v.quality for v in used if v is not None)
+        p = propose_board(f.board_xy_mm, ctrl.H, fus.uncertainty_mm, quality, method=f"pair_{f.source}")
+        if v1 is not None and v2 is not None and f.spread_mm is not None and f.spread_mm > fus.agree_mm:
+            # Las cámaras no coinciden: el dardo sale naranja para revisarlo.
+            p = dataclasses.replace(p, confidence=min(p.confidence, round(self.cfg.confidence_low - 0.01, 2)))
+        return p, f
 
     def _capture(self, ev, color) -> None:
         """Con --capture guarda el recorte de la referencia y el actual (antes de anotar el dardo)."""

@@ -164,11 +164,12 @@ def test_size_mismatch_on_camera_2_disables_it(tmp_path):
 
 # --- Día 3, Tarea 5: la cámara 2 acompaña a la 1 -----------------------------------------------
 
-def make_pair(tmp_path, capture_pair=None):
+def make_pair(tmp_path, capture_pair=None, **fusion):
     import tomllib
     from pathlib import Path
     from dartscore.detection_config import load_fusion_config
-    fus, _ = load_fusion_config(tomllib.loads((Path(__file__).resolve().parents[1] / "config.toml").read_text()), {})
+    fus, _ = load_fusion_config(tomllib.loads((Path(__file__).resolve().parents[1] / "config.toml").read_text()),
+                                {"fusion": fusion})
     darts = EventLog(tmp_path / "darts.jsonl", "sid")
     diag = EventLog(tmp_path / "diag.jsonl", "sid")
     ctrl = Controller(["jugador_1"], "sid", darts, diag, tmp_path / "s.toml", detection=cfg())
@@ -195,7 +196,7 @@ def darts_at(seed, n, tip, angle=60):
 
 
 def test_pair_dart_emits_dart_pair_and_scores_like_camera_1(tmp_path):
-    ctrl, det, darts, diag = make_pair(tmp_path)
+    ctrl, det, darts, diag = make_pair(tmp_path, method="cam1")
     feed_pair(det, empties(0, 10) + darts_at(50, 25, (430, 280)), empties(200, 10) + darts_at(250, 25, (432, 278), 120))
     (rec,) = [e for e in read(darts) if e["event"] == "dart_scored"]
     assert rec["origin"] == "auto"
@@ -203,7 +204,7 @@ def test_pair_dart_emits_dart_pair_and_scores_like_camera_1(tmp_path):
     assert pair["camera2_kind"] == "dart" and pair["throw_id"] == rec["throw_id"]
     assert pair["cam2_tip_px"] is not None and pair["waited_ms"] >= 0
     (det_ev,) = [e for e in read(diag) if e["event"] == "dart_detected"]
-    assert det_ev["method"] == "heuristic_v0"  # método cam1: la propuesta es la de hoy
+    assert det_ev["fusion_source"] in ("cam1", "mean")
 
 
 def test_camera2_lost_dart_still_scored(tmp_path):
@@ -226,3 +227,58 @@ def test_capture_pairs_written(tmp_path):
     c1, c2 = load_case(d / "cam1"), load_case(d / "cam2")
     assert c1.expected_sector == ctrl.records[0]["sector"] == c2.expected_sector
     assert c1.after.shape == c1.before.shape and c2.after.shape == c2.before.shape
+
+
+
+# --- Tarea 9: la decisión con las dos cámaras en vivo -------------------------------------------
+
+def _one_dart(det, tip1, tip2):
+    feed_pair(det, empties(0, 10) + darts_at(50, 25, tip1), empties(200, 10) + darts_at(250, 25, tip2, 120))
+
+
+def test_pair_detection_uses_fused_point(tmp_path):
+    from dartscore.calibration import image_to_board
+    ctrl, det, darts, diag = make_pair(tmp_path, method="mean")
+    _one_dart(det, (430, 280), (436, 280))
+    (rec,) = [e for e in read(darts) if e["event"] == "dart_scored"]
+    (dd,) = [e for e in read(diag) if e["event"] == "dart_detected"]
+    (pair,) = [e for e in read(diag) if e["event"] == "dart_pair"]
+    assert dd["fusion_source"] == "mean" and dd["fusion_method"] == "mean" and dd["camera2_kind"] == "dart"
+    x1, _ = image_to_board(ctrl.H, *dd["tip_px"])
+    x2, _ = image_to_board(ctrl.H2, *pair["cam2_tip_px"])
+    assert min(x1, x2) - 0.5 <= rec["board_x_mm"] <= max(x1, x2) + 0.5
+    assert dd["spread_mm"] is not None and rec["origin"] == "auto"
+
+
+def test_disagreeing_views_are_marked_for_review(tmp_path):
+    ctrl, det, darts, diag = make_pair(tmp_path, method="mean_agree", agree_mm=5.0)
+    _one_dart(det, (430, 280), (452, 280))
+    (rec,) = [e for e in read(darts) if e["event"] == "dart_scored"]
+    (dd,) = [e for e in read(diag) if e["event"] == "dart_detected"]
+    assert dd["spread_mm"] > 5 and rec["confidence"] < cfg().confidence_low
+
+
+def test_mean_agree_far_views_score_with_camera_1(tmp_path):
+    ctrl, det, darts, diag = make_pair(tmp_path, method="mean_agree", mean_max_spread_mm=12.0)
+    _one_dart(det, (430, 280), (460, 280))
+    (dd,) = [e for e in read(diag) if e["event"] == "dart_detected"]
+    assert dd["fusion_source"] == "cam1"
+
+
+def test_single_camera_path_unchanged(tmp_path):
+    ctrl, det, darts, diag = make(tmp_path)
+    feed(det, [board_frame(i) for i in range(10)] + [draw_dart(board_frame(50 + i), (430, 280), 60) for i in range(10)])
+    (dd,) = [e for e in read(diag) if e["event"] == "dart_detected"]
+    assert dd["method"] == "heuristic_v0" and "fusion_source" not in dd
+
+
+def test_camera2_lost_mid_game_falls_back(tmp_path):
+    ctrl, det, darts, diag = make_pair(tmp_path, method="mean_agree")
+    _one_dart(det, (430, 280), (432, 278))
+    det.camera2_lost()
+    both = [draw_dart(draw_dart(board_frame(80 + i), (430, 280), 60), (360, 420), 120) for i in range(25)]
+    feed(det, both, t0=40 * DT)
+    dds = [e for e in read(diag) if e["event"] == "dart_detected"]
+    assert len(dds) == 2
+    assert dds[1]["fusion_source"] == "cam1" and dds[1]["camera2_kind"] == "unavailable"
+    assert "Camara 2 perdida" in ctrl.message

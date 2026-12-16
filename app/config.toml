@@ -1,0 +1,78 @@
+# Configuración de app/. Solo lectura en ejecución.
+# [detector], [phases], [smoothing] y [quality] vienen de coach/config.toml (2026-12-15).
+
+[arm]
+side = "right"               # brazo de tiro: "right" o "left"
+
+[coach]                      # se leen, no se copian; relativas a esta carpeta
+model = "../coach/models/pose_landmarker_full.task"
+rules = "../coach/rules.toml"
+
+[video]
+max_seconds = 60.0
+max_side_px = 1280           # misma escala que coach/: el suavizado depende de la resolución
+min_frame_interval_ms = 25.0 # deja ~30 fps aunque el iPhone grabe a 60
+
+[search]                     # elegidos con UNA grabación (20261204-104827); revisar con clips del iPhone
+min_wrist_speed = 8.0        # antebrazos/s
+max_elbow_min_deg = 90.0
+max_duration_ms = 500.0
+min_separation_s = 1.0
+fluid_wrist_speeds = [1.0, 1.5]  # antebrazos/s; se prueban en orden si nada baja de detector.aim_wrist_speed_max
+refine_frames = 3
+max_throws = 3
+
+[detector]
+aim_wrist_speed_max = 0.5    # antebrazos/s
+elbow_min_lookback_s = 1.0
+elbow_min_rise_deg = 10.0
+window_before_s = 1.0
+window_after_s = 0.5
+
+[phases]
+backswing_end_tolerance_deg = 3.0
+follow_end_tolerance_deg = 2.0
+
+[smoothing]
+min_cutoff = 1.0             # Hz (One Euro)
+beta = 0.05                  # en px/s; reajustar si cambia max_side_px
+
+[quality]
+min_visibility = 0.5
+min_frame_fraction = 0.9
+
+[metrics]
+noise_floor_multiplier = 2.0
+min_noise_windows = 12       # ~18 s utilizables de los 30 s
+
+[advice]
+min_throws = 2               # tiros de la ronda en los que debe repetirse una regla
+
+[server]
+port = 8000
+max_upload_mb = 500
+
+[live]                       # modo en vivo
+width = 1280
+height = 720
+lost_after_failed_reads = 5   # cada lectura fallida espera hasta 1 s
+reopen_interval_s = 1.0
+open_s = 5.0                 # lo que puede tardar en abrir antes de avisar
+lost_s = 2.0                 # sin imagen este tiempo: se avisa
+window_s = 3.0               # se buscan tiros en los últimos 3 s
+every_frames = 3             # cada cuántos frames
+pair_min_ms = 100            # de soltar a que la cámara de la diana ve el dardo (igual que coach/)
+pair_max_ms = 2500
+hold_ms = 1500               # lo que un dardo espera a que aparezca su tiro
+summary_delay_s = 8.0        # entre el último dardo de la rutina y el resumen
+review_s = 6.0               # al sacar los dardos, lo que sigue a la vista la ronda
+replay_s = 4.0               # video del brazo que se tiene en memoria; nunca en disco
+replay_margin_ms = 300       # antes y después de cada tiro en su repetición
+replay_keep = 8              # repeticiones en memoria
+floor_lead_s = 5.0           # para levantar el brazo antes de medirlo quieto
+floor_s = 30.0
+perf_interval_s = 5.0
+
+[scoring]                    # se abre y se lee, no se copia ni se cambia; relativas a esta carpeta
+folder = "../scoring"
+pointer = "../scoring/logs/current_session.json"

@@ -129,20 +129,12 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 for event, fields in camera.drain_events():
                     diag.emit(event, **fields)
-                    if event == "camera_recovered":
-                        det.camera_recovered = True
-                    if event == "camera_opened" and ctrl.calib_pts is not None:
-                        _check_calibration_size(ctrl, fields, diag, camera=1)
+                    on_camera_event(ctrl, det, diag, 1, event, fields)
                 frame2 = None
                 if camera2 is not None:
                     for event, fields in camera2.drain_events():
                         diag.emit(event, camera=2, **fields)
-                        if event == "camera_opened" and ctrl.calib_pts2 is not None:
-                            _check_calibration_size(ctrl, fields, diag, camera=2)
-                        if event == "camera_lost":
-                            det.camera2_lost()
-                        elif event in ("camera_recovered", "camera_opened"):
-                            det.camera2_back()
+                        on_camera_event(ctrl, det, diag, 2, event, fields)
                     item2 = camera2.latest()
                     if item2 is not None:
                         frame2, t_frame2 = item2
@@ -252,6 +244,22 @@ def _check_calibration_size(ctrl: Controller, fields: dict, diag: EventLog, came
             ctrl._say("La calibracion es de otra resolucion de camara. Pulsa K para recalibrar.", error=True)
 
 
+def on_camera_event(ctrl: Controller, det: "_Detection", diag: EventLog, camera: int, event: str,
+                    fields: dict) -> None:
+    """Qué hace la app con cada evento de una cámara. Al abrir o al volver se revisa la resolución:
+    una cámara que vuelve con otra resolución (p. ej. Iriun a 720p) no puede seguir con su calibración."""
+    calibrated = ctrl.calib_pts if camera == 1 else ctrl.calib_pts2
+    if event in ("camera_opened", "camera_recovered") and calibrated is not None:
+        _check_calibration_size(ctrl, fields, diag, camera=camera)
+    if camera == 1:
+        if event == "camera_recovered":
+            det.camera_recovered = True
+    elif event == "camera_lost":
+        det.camera2_lost()
+    elif event in ("camera_recovered", "camera_opened"):
+        det.camera2_back()
+
+
 def _percentiles(name: str, values: list[float]) -> dict:
     if not values:
         return {f"{name}_p50": None, f"{name}_p95": None}
@@ -285,6 +293,7 @@ class _Detection:
         self._latest2_bgr = None
         self._ref2_bgr = None
         self._ref2_seen = None
+        ctrl.on_before_reset = self.settle_pending
         self._ref_bgr = None  # copia en color de la referencia del vigilante (solo para --capture)
         self._empty_bgr = None
         self.watcher: BoardWatcher | None = None
@@ -385,6 +394,19 @@ class _Detection:
         return (time.monotonic_ns() - t0) / 1e6
 
     # --- Cámara 2 (día 3) ---------------------------------------------------------------------
+    def settle_pending(self, reason: str) -> None:
+        """Antes de N, R o K. Con N el dardo pendiente se descarta (no pasa a la partida nueva); con R o K
+        se anota ya, en su turno, con lo que la cámara 2 tenga en ese momento."""
+        if self._pending is None or self._waiter is None:
+            return
+        t = self._last_t or 0
+        if reason == "new_game":
+            pending, self._pending = self._pending, None
+            self._waiter.force(None, t)  # deja el waiter libre
+            self.diag.emit("dart_discarded", reason=reason, tip_px=[round(c, 1) for c in pending["ev"].result.tip_px])
+            return
+        self._resolve(self._waiter.force(self._second_or_none(), t))
+
     def safe_step2(self, frame2: np.ndarray, t_frame2: int) -> None:
         """step2() sin dejar que una falla de la cámara 2 detenga la partida (S4)."""
         try:

@@ -124,7 +124,14 @@ class Controller:
     def _say(self, text: str, error: bool = False) -> None:
         self.message, self.message_is_error = text, error
 
+    def _before_reset(self, reason: str) -> None:
+        """Avisa a la app antes de N, R o K: un dardo que espera a la cámara 2 se resuelve o se descarta."""
+        hook = getattr(self, "on_before_reset", None)
+        if hook is not None:
+            hook(reason)
+
     def new_game(self) -> None:
+        self._before_reset("new_game")
         self.history = [new_game(self.players)]
         self.records = []
         self.inputs = []
@@ -326,6 +333,8 @@ class Controller:
         Al reanudar, lo que ve la cámara se toma como diana vacía. El reinicio se pide desde el
         primer R; la app lo aplica cuando termina la recolección.
         """
+        if not self.collecting:
+            self._before_reset("collection")  # el dardo pendiente entra en este turno, antes del retiro
         self.watch_reset_needed = True
         self.watch_reset_empty = True
         if not self.collecting:
@@ -357,6 +366,7 @@ class Controller:
         if self.frame_size is None and self.frame_size2 is None:
             self._say("Sin camara: no se puede calibrar.", error=True)
             return
+        self._before_reset("calibration")
         self.input_text = ""
         cams = [c for c, size in ((1, self.frame_size), (2, self.frame_size2)) if size is not None]
         self._calib_next = cams[1:]

@@ -282,3 +282,64 @@ def test_camera2_lost_mid_game_falls_back(tmp_path):
     assert len(dds) == 2
     assert dds[1]["fusion_source"] == "cam1" and dds[1]["camera2_kind"] == "unavailable"
     assert "Camara 2 perdida" in ctrl.message
+
+
+# --- Revisión final: dardo pendiente con N o R, y la cámara 2 que vuelve con otra resolución ------
+
+def _pending_dart(det):
+    """Dardo de la cámara 1 detectado mientras la cámara 2 sigue moviéndose (queda pendiente)."""
+    f1 = empties(0, 10) + darts_at(50, 25, (430, 280))
+    f2 = empties(200, 10) + [draw_dart(board_frame(300 + i), (430 + 15 * (i % 3), 280 - 20 * (i % 2)), 120)
+                             for i in range(25)]
+    for i, (a, b) in enumerate(zip(f1, f2)):
+        t = (i + 1) * DT
+        det.step2(to_bgr(b), t)
+        det.step(to_bgr(a), t)
+        if det._pending is not None:
+            return t
+    raise AssertionError("el dardo nunca quedó pendiente")
+
+
+def test_pending_dart_is_not_scored_into_new_game(tmp_path):
+    ctrl, det, darts, diag = make_pair(tmp_path)
+    t = _pending_dart(det)
+    ctrl.handle_key(ord("n"))
+    feed_pair(det, darts_at(500, 20, (430, 280)), darts_at(600, 20, (432, 278), 120), t0=t)
+    names = [e["event"] for e in read(darts)]
+    assert names[-1] == "game_started" and "dart_scored" not in names
+    assert any(e["event"] == "dart_discarded" for e in read(diag))
+    assert det._pending is None
+
+
+def test_pending_dart_is_scored_before_collection_closes_turn(tmp_path):
+    ctrl, det, darts, diag = make_pair(tmp_path)
+    t = _pending_dart(det)
+    ctrl.handle_key(ord("r"))
+    scored = [e for e in read(darts) if e["event"] == "dart_scored"]
+    # primero el dardo pendiente, en su turno; después los 2 fallos que llena el retiro de R
+    assert scored[0]["origin"] == "auto" and scored[0]["position_source"] == "detected"
+    assert scored[0]["dart_number"] == 1 and [e["sector"] for e in scored[1:]] == ["0", "0"]
+    assert det._pending is None
+    feed_pair(det, empties(700, 20), empties(800, 20), t0=t)
+    ctrl.handle_key(ord("r"))
+    feed_pair(det, empties(900, 20), empties(950, 20), t0=t + 40 * DT)
+    assert len([e for e in read(darts) if e["event"] == "dart_scored"]) == 3
+
+
+def test_camera2_recovered_at_other_resolution_disables_it(tmp_path):
+    from dartscore.app import on_camera_event
+    from dartscore.calibration import save_calibration
+    ctrl, det, darts, diag = make_pair(tmp_path)
+    save_calibration(ctrl.settings_path, ctrl.calib_pts2, 1920, 1080, "calibration_2")
+    on_camera_event(ctrl, det, diag, 2, "camera_recovered", {"actual_width_px": 1280, "actual_height_px": 720})
+    assert ctrl.H2 is None and "camara 2" in ctrl.message
+    assert any(e["event"] == "calibration_size_mismatch" and e["camera"] == 2 for e in read(diag))
+
+
+def test_camera1_recovered_at_other_resolution_warns(tmp_path):
+    from dartscore.app import on_camera_event
+    from dartscore.calibration import save_calibration
+    ctrl, det, darts, diag = make_pair(tmp_path)
+    save_calibration(ctrl.settings_path, ctrl.calib_pts, 1920, 1080)
+    on_camera_event(ctrl, det, diag, 1, "camera_recovered", {"actual_width_px": 1280, "actual_height_px": 720})
+    assert det.camera_recovered and ctrl.message_is_error and "K" in ctrl.message

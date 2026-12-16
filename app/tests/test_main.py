@@ -11,6 +11,7 @@ import time
 
 import pytest
 
+from dartapp import __main__ as main_module
 from dartapp.__main__ import _already_open
 from test_throws import APP
 
@@ -129,3 +130,21 @@ def test_second_copy_does_not_touch_the_first(tmp_path):
     finally:
         first.kill()
         first.wait()
+
+
+@pytest.mark.parametrize("chosen", [True, False])
+def test_data_folder_can_be_chosen(tmp_path, chosen):
+    """En Docker los datos van a un volumen; sin la variable, a `app/` como siempre."""
+    env = {k: v for k, v in os.environ.items() if k != "DARTAPP_DATA"} | {"PYTHONPATH": str(APP / "src")}
+    if chosen:
+        env["DARTAPP_DATA"] = str(tmp_path)
+    code = "from dartapp.analyze import DATA_DIR, FLOOR_PATH; print(DATA_DIR); print(FLOOR_PATH)"
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True).stdout
+    folder = tmp_path if chosen else APP
+    assert out.splitlines() == [str(folder), str(folder / "baselines" / "noise_floor.json")]
+
+
+def test_phone_address_when_the_name_is_unknown(monkeypatch, capsys):
+    monkeypatch.setattr(main_module, "_output", lambda *command: "")  # en Docker no existen scutil ni ipconfig
+    main_module._print_addresses(8000, "clave")
+    assert "http://<IP de esta computadora>:8000/clave/" in capsys.readouterr().out

@@ -63,6 +63,44 @@ Si cierras la app a media práctica, la práctica empieza de nuevo.
 
 **Si el iPhone no conecta:** prueba la segunda dirección (con números). Si la red del salón no deja que los equipos se vean, activa Compartir internet en el iPhone, conecta la Mac a esa red y vuelve a abrir la app.
 
+## Con Docker
+
+Sirve para el modo **Con grabaciones** sin instalar Python ni librerías, solo [Docker Desktop](https://docs.docker.com/desktop/).
+
+| Con Docker | ¿Funciona? |
+|---|---|
+| Páginas de control y del proyector, subir un video y analizarlo, pruebas | Sí |
+| **En vivo** (501, rutina y tiro libre con cámaras, ventana de `scoring/`) | **No.** Docker corre Linux y no ve las cámaras de la Mac. La app lo avisa; usa `Abrir Dardos.command` |
+
+Con Docker Desktop abierto:
+
+```bash
+cd app && docker compose up --build
+```
+
+La primera vez descarga las librerías y tarda varios minutos. Después, la terminal imprime las direcciones: ábrelas a mano en el navegador. En la del teléfono, cambia `<IP de esta computadora>` por la de tu Mac (`ipconfig getifaddr en0`). Para cerrar, **Cerrar la app** o Ctrl+C.
+
+- **Cierra antes la app normal:** las dos usan el puerto 8000.
+- **Es más lento:** un clip de 8.3 s tarda unos 34 s en analizarse, contra 6.5 s sin Docker (Mac M1).
+- **Las medidas cambian con videos HDR del iPhone**, porque el OpenCV de Linux los lee más claros; con el clip de prueba, el consejo fue el mismo. Para comparar rondas, analízalas todas en el mismo lado, y mide ahí también tu brazo quieto.
+- **Los datos** (registros, brazo quieto, proyector y clave) quedan en un volumen de Docker, separados de los de la app normal, y no se pierden al cerrar. La imagen no lleva datos tuyos. Las horas de los registros están en UTC. Para copiar los registros a `logs/docker`:
+
+```bash
+cd app && mkdir -p logs/docker && docker compose cp app:/datos/logs/. logs/docker
+```
+
+Analizar un video que esté en `app/clips/`:
+
+```bash
+cd app && docker compose run --rm -v "$PWD/clips:/clips:ro" app python -m dartapp.analyze /clips/ronda.MOV
+```
+
+Las pruebas:
+
+```bash
+cd app && docker compose run --rm app python -m pytest -p no:cacheprovider
+```
+
 ## Analizar un video desde la terminal
 
 ```bash
@@ -104,6 +142,9 @@ cd app && .venv/bin/python -m pytest
 | En vivo con la cámara de verdad: fps, tiros encontrados, demora | pendiente |
 | En vivo con `scoring/` abierto: dardos unidos a su tiro | pendiente (probado con dardos simulados) |
 | Proyector en la pared con el centro negro, dos cámaras y dardos de verdad | pendiente |
+| Docker en Mac M1 (arm64), el mismo clip de la app Cámara (2026-12-15) | 3 de 3 tiros, los tres evaluados y el mismo consejo que sin Docker; 33.9 s de análisis. Hasta 0.15 de diferencia en `elbow_drift` y `elbow_drop` |
+| Docker en una computadora con procesador Intel o AMD (amd64) | pendiente; las librerías sí tienen paquete |
+| Docker con el iPhone conectado por Wi-Fi | pendiente |
 | Rutina completa: tiros encontrados de 27, fallos en `diagnostics.jsonl` | pendiente |
 
 ## Decisiones de integración

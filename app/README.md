@@ -106,12 +106,14 @@ cd app && .venv/bin/python -m pytest
 | Proyector en la pared con el centro negro, dos cámaras y dardos de verdad | pendiente |
 | Rutina completa: tiros encontrados de 27, fallos en `diagnostics.jsonl` | pendiente |
 
-## Para el PR
+## Decisiones de integración
 
-- **Excepción al principio 5 (sin conexiones abiertas):** la app abre el puerto 8000 en la red local. No usa internet.
-- **Carpeta nueva:** `AGENTS.md` y el ritual de Git solo contemplan `coach/`, `scoring/` y `docs/`; hay que acordarlo entre los dos.
+Entraron con el PR #18. Las excepciones, la carpeta nueva y lo que la app lee de `scoring/` quedan anotadas en los documentos comunes; si el compañero no está de acuerdo, se cambian ahí.
+
+- **Excepciones a los principios 3 y 5:** la app abre `scoring/` en un segundo proceso y el puerto 8000 en la red local. No usa internet. Anotadas en `docs/2026-12-03-principios-arquitectura.md`.
+- **Carpeta nueva:** `app/` (de Meyer) aparece en `AGENTS.md`, en el `README.md` de la raíz y en el ritual de Git.
 - **La app abre `scoring/` en otro proceso**, sin importarlo ni cambiarlo, con el Python de `app/.venv` (OpenCV 5.0.0; `scoring/` pide 4.14: sus 289 pruebas pasan con los dos). Para que cada cámara sea la elegida aunque cambie su número, `scoring_window.py` sustituye `cv2.VideoCapture` en ese proceso. También sustituye `cv2.waitKey`, para que la app pueda "pulsar" `K` (calibrar), `N` (partida nueva) y `R` dos veces (cerrar el turno con la diana vacía), con `Esc` antes para salir de una calibración a medias.
-- **Además del formato de eventos, la app lee tres cosas de `scoring/`:** `saved_at` de cada calibración en `settings.local.toml`; en `diagnostics.jsonl`, los eventos `takeout`, `collection_started` y `collection_ended`, y si lo último es `shutdown`. Si cambian, se pierden los avisos y la ronda se cierra con **Siguiente ronda**; hay que acordarlo entre los dos.
+- **Además del formato de eventos, la app lee tres cosas de `scoring/`:** `saved_at` de cada calibración en `settings.local.toml`; en `diagnostics.jsonl`, los eventos `takeout`, `collection_started` y `collection_ended`, y si lo último es `shutdown`. Si cambian, se pierden los avisos y la ronda se cierra con **Siguiente ronda**. Anotado en `docs/2026-12-03-formato-eventos-dardos.md`, sección "Qué más lee `app/`".
 - **La cuenta de 501 y el sector de un punto están repetidos en `dartboard.py`**, para poder corregir en la app. Coinciden con `scoring/` en 200 000 puntos y 5 000 turnos al azar (2026-12-15).
 - **`web/mueble.jpg` y `web/madera.jpg`** salen de una imagen generada con Higgsfield (Nano Banana Pro).
 - **Código copiado de `coach/`:** `types`, `kinematics`, `phases`, `metrics`, `rules`, `pose`, `config`, `logs`, `capture` y el lector de `impacts`, porque ninguna carpeta importa código de otra. El modelo de pose y `rules.toml` se leen de `coach/`.

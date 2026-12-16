@@ -1,6 +1,6 @@
 # App de entrenamiento para iPhone (`app/`) — diseño corto
 
-Fecha: 2026-12-15 · Estado: **pendiente de aprobación de Meyer** · Plazo: que funcione hoy
+Fecha: 2026-12-15 · Estado: **aprobado por Meyer (2026-12-15)**; ampliado por `2026-12-15-app-en-vivo-design.md` y `2026-12-15-app-mueble-design.md` · Plazo: que funcione hoy
 
 Las decisiones marcadas con **(propuesta)** no las pidió Meyer; las propone el agente y se pueden cambiar.
 

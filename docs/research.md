@@ -1,6 +1,6 @@
 # AI Darts Coach — Investigación (fase de diseño)
 
-Fecha: 2026-12-03 · Estado: investigación cerrada, diseño pendiente de aprobación · Sin código implementado.
+Fecha: 2026-12-03 · Estado: investigación cerrada. Documento histórico: refleja lo que se sabía antes de escribir código. El diseño se aprobó el 2026-12-03 y la entrega final es `app/` (ver `README.md` de la raíz). El 2026-12-14 se decidió no usar DeepDarts.
 
 Método: siete investigaciones independientes de solo lectura (subagentes), sin ejecutar código ajeno ni instalar nada. Cada afirmación relevante en los informes originales iba etiquetada como verificada en código, solo README, fuente primaria, terceros o inferencia. Aquí se conserva esa distinción cuando importa: **[Hecho]** = verificado en código o fuente primaria; **[Inferencia]** = cálculo o juicio propio.
 

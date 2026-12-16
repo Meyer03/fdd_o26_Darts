@@ -1,6 +1,6 @@
 # Principios de código y arquitectura — comunes a todo el repo
 
-Obligatorios para personas y agentes de IA en `coach/` y `scoring/`. Si un cambio necesita romper uno, se indica en una línea de la descripción del PR.
+Obligatorios para personas y agentes de IA en `app/`, `coach/` y `scoring/`. Si un cambio necesita romper uno, se indica en una línea de la descripción del PR.
 
 Cada parte puede añadir reglas propias en su carpeta: `coach/AGENTS.md` (seguimiento del cuerpo y retroalimentación) y `scoring/AGENTS.md` (puntaje de la diana). Esas reglas solo aplican dentro de su carpeta.
 
@@ -34,8 +34,9 @@ El logging estructurado y persistente es un requisito de arquitectura, **no una 
 ## 3. Simplicidad y de punta a punta primero
 
 - Un solo proceso Python por laptop. Sin microservicios, bases de datos, colas externas ni sistemas multiagente.
+  - **Excepción de `app/`:** abre la ventana de `scoring/` en un segundo proceso (`scoring_window.py`), sin importar su código. Se comunican solo por archivos (formato de eventos y `diagnostics.jsonl`) y por las teclas que la app le manda.
 - **Primero un esqueleto que corra completo** de la entrada al resultado y al log. Después se mejora cada etapa. No se pule una etapa mientras la tubería completa no corre.
-- Python 3.12 en un entorno virtual **por carpeta** (`coach/`, `scoring/`), cada una con su `requirements.txt` con versiones exactas (`==`). **Ninguna parte importa código de la otra.**
+- Python 3.12 en un entorno virtual **por carpeta** (`app/`, `coach/`, `scoring/`), cada una con su `requirements.txt` con versiones exactas (`==`). **Ninguna parte importa código de otra**: `app/` copia de `coach/` lo que necesita, con nota de origen, y solo lee de ahí el modelo de pose y `rules.toml`.
 - Sin estado global mutable: la configuración se carga en un objeto que se pasa explícitamente.
 
 ## 4. Lógica determinista y configuración
@@ -48,8 +49,9 @@ El logging estructurado y persistente es un requisito de arquitectura, **no una 
 ## 5. Ejecución local, sin internet
 
 - Sin acceso a internet en ejecución: la laptop no está conectada a una red con salida (Wi-Fi y Bluetooth pueden estar encendidos si una cámara como Continuity Camera los necesita).
+- **Excepción de `app/`:** abre un servidor HTTP en el puerto 8000 de la red local, para el teléfono y la ventana del proyector. No sale a internet. En `app/` la verificación es que `lsof` muestre solo ese puerto.
 - Los modelos viven en el repo y se cargan desde archivo local. Con MediaPipe: Tasks API y `model_asset_path`; **prohibido el API antiguo `mp.solutions`**.
-- Verificación: `lsof -i -P -p <pid>` sin sockets abiertos durante una sesión de 2 min. Se repite cuando cambian dependencias y el día de la demo.
+- Verificación: `lsof -a -i -P -p <pid>` sin sockets abiertos durante una sesión de 2 min (sin `-a`, `lsof` lista la red de todos los procesos). Se repite cuando cambian dependencias y el día de la demo.
 
 ## 6. Tiempo, hilos y supervivencia
 

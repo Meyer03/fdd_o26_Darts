@@ -1,11 +1,13 @@
 # Estado de scoring/
 
-Plan vigente: `docs/superpowers/plans/2026-12-15-scoring-dia3-dos-camaras.md` (diseño: `docs/superpowers/specs/2026-12-15-scoring-dos-camaras-design.md`; día 2: `docs/superpowers/plans/2026-12-06-scoring-dia2.md`; día 1: `docs/superpowers/plans/2026-12-03-scoring-dia1.md`)
-Formato de eventos para `coach/`: `docs/2026-12-03-formato-eventos-dardos.md`
+Último plan: `docs/superpowers/plans/2026-12-15-scoring-dia3-dos-camaras.md` (diseño: `docs/superpowers/specs/2026-12-15-scoring-dos-camaras-design.md`; día 2: `docs/superpowers/plans/2026-12-06-scoring-dia2.md`; día 1: `docs/superpowers/plans/2026-12-03-scoring-dia1.md`)
+Formato de eventos para `coach/` y `app/`: `docs/2026-12-03-formato-eventos-dardos.md`
 
-## Día 3 — 2026-12-15: dos cámaras (listo para continuar; falta medir en la M1)
+**Entrega final:** `app/` abre esta app en otro proceso (sin importarla ni cambiarla) y lee sus dardos. Ver `app/README.md`.
 
-Pruebas: `pytest tests` → 285 passed. Casos fijos de una cámara sin cambios: dardos 15/28 (53.6 %), 0 falsos.
+## Día 3 — 2026-12-15: dos cámaras (cerrado; falta medir en la M1)
+
+Pruebas: `pytest tests` → 289 (285 al cerrar el día; +4 de la revisión final). Casos fijos de una cámara sin cambios: dardos 15/28 (53.6 %), 0 falsos.
 
 **Funciona:**
 - Dos cámaras a la vez: cámara 1 (detecta y marca el ritmo) y cámara 2 (`--camera2 N` o `[camera_2] index`). `python -m dartscore.cameras` dice qué índice tiene cada cámara. Sin `--camera2`, todo queda como el día 2.
@@ -16,6 +18,7 @@ Pruebas: `pytest tests` → 285 passed. Casos fijos de una cámara sin cambios: 
 - **Decisión con las dos cámaras en vivo** (`[fusion] method = "mean_agree"`): si las dos puntas quedan a ≤ 12 mm se usa el punto medio; si no, la cámara 1. Si quedan a más de `agree_mm` = 25 mm, el dardo sale naranja para revisarlo. Si la cámara 2 se pierde o no vio el dardo, se usa la cámara 1 y aparece el aviso "Camara 2 perdida". `dart_detected` lleva `fusion_method`, `fusion_source`, `spread_mm`, `cross_deg` y `camera2_kind`.
 - Herramientas: `--capture` guarda pares en `captures_pair/`; `python -m dartscore.label_tips <raíz> --pairs` marca la punta real en las dos vistas; `python -m dartscore.evaluate_pair <raíz>` compara todos los métodos.
 - El formato de eventos para `coach/` no cambió.
+- Revisión final (commit `c6be57e`, PR #17): un dardo que la cámara 2 todavía no resolvía ya no se anota en otra partida (`N`) ni en el turno siguiente (`R`), y al reconectar una cámara se revisa que su resolución coincida con su calibración (la 2 se desactiva; la 1 avisa). 4 pruebas nuevas.
 
 **Medición de métodos** (sesión `20261215-174606`, 8 pares con la punta real marcada en las dos vistas):
 
@@ -46,7 +49,7 @@ Pruebas: `pytest tests` → 285 passed. Casos fijos de una cámara sin cambios: 
 - `mean_agree` y los 12 mm salieron de solo 8 dardos con verdad. Falta una sesión de unos 30 dardos con `label_tips --pairs` para confirmarlo.
 - No hay casos fijos de pares en `tests/fixtures_pair/` (Tarea 7 del plan): los pares viven en `logs/`.
 
-## Día 2 — 2026-12-06 (en curso: falta la sesión de casos fijos con ≥ 40 dardos)
+## Día 2 — 2026-12-06 (cerrado; los casos fijos salieron de varias sesiones reales, no de una sola de ≥ 40 dardos)
 
 **Funciona (en pruebas y en una primera prueba corta con la cámara):**
 - Detección automática conectada a la app (Tareas 1–8 del plan): recorte de la diana, vigilante de cuadros quietos, análisis del cambio, punta por "extremo angosto" y propuesta con confianza y alternativa del borde.
@@ -126,7 +129,7 @@ Pruebas: `pytest tests` → 285 passed. Casos fijos de una cámara sin cambios: 
 - Hipótesis de precisión H1–H4 (Tareas 12–15): no ejecutadas, porque necesitan casos fijos reales para medir el antes y después (S6).
 - Sin medir en la M1.
 
-**Falta:**
+**Falta** (lista al cerrar el día 2; lo que siguió está en el día 3):
 - 🧍 Repetir la prueba con la app reiniciada, Center Stage apagado y la cámara a la altura del centro de la diana, 20–30° de lado.
 - 🧍 Tarea 11: sesión con `--capture` (≥ 40 dardos, ≥ 6 casos sin dardo con la proyección, ≥ 4 retiros), casos fijos y línea base v0.
 - Tareas 12–15 (una hipótesis por commit) y Tarea 16 (cierre con partida de 2 jugadores).

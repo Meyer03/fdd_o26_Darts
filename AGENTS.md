@@ -6,6 +6,6 @@ Antes de cualquier cambio, lee y sigue siempre:
 
 1. `docs/2026-12-03-ritual-git.md`: flujo de Git y GitHub (bloques A → B → C, nunca trabajar en `main`, `git add` por ruta).
 2. `docs/2026-12-03-principios-arquitectura.md`: principios comunes a todo el repo. El logging JSONL estructurado es obligatorio desde la primera fase.
-3. Las reglas de la carpeta donde trabajas: `coach/AGENTS.md` o `scoring/AGENTS.md`. No apliques las reglas de una carpeta en la otra.
+3. Las reglas de la carpeta donde trabajas: `coach/AGENTS.md` o `scoring/AGENTS.md`. No apliques las reglas de una carpeta en la otra. `app/` no tiene `AGENTS.md`: sigue los principios comunes (con las excepciones anotadas ahí) y lo que dice `app/README.md`.
 
-Carpetas: `coach/` (cuerpo y retroalimentación, Meyer), `scoring/` (puntaje de la diana, compañero), `docs/` (compartido). `docs/research.md` tiene la investigación.
+Carpetas: `app/` (la entrega final: aplicación en vivo y con grabaciones, Meyer), `coach/` (cuerpo y retroalimentación, Meyer), `scoring/` (puntaje de la diana, compañero), `docs/` (compartido). `docs/research.md` tiene la investigación.

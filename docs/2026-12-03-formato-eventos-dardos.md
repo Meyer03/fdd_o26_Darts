@@ -1,8 +1,8 @@
-# Formato de eventos de dardos (`scoring/` → `coach/`)
+# Formato de eventos de dardos (`scoring/` → `coach/` y `app/`)
 
-Única unión entre las dos partes (regla S7 de `scoring/AGENTS.md`). `coach/` **no importa código de `scoring/`**: solo lee los archivos descritos aquí. Cambiar este formato requiere la aprobación de los dos y subir `schema_version`.
+Única unión entre las partes (regla S7 de `scoring/AGENTS.md`). `coach/` y `app/` **no importan código de `scoring/`**: solo leen los archivos descritos aquí (`app/` lee además lo de la sección "Qué más lee `app/`"). Cambiar este formato requiere la aprobación de los dos y subir `schema_version`.
 
-**Estado (2026-12-03):** el formato y las funciones que arman cada línea están implementados y probados (`scoring/src/dartscore/pipeline.py`, `eventlog.py`). La app que escribe los archivos durante la partida es la Tarea 6 del plan `docs/superpowers/plans/2026-12-03-scoring-dia1.md`; hasta que exista, los archivos no se crean.
+**Estado (2026-12-16):** implementado y en uso. La app de `scoring/` escribe estos archivos en cada partida (`pipeline.py`, `eventlog.py`, `controller.py`), y `app/` los lee en vivo. `schema_version` sigue en `1`: el formato no cambió desde el día 1, tampoco con dos cámaras.
 
 ## Cómo encontrar el archivo
 
@@ -36,7 +36,7 @@
 
 | Campo | Tipo | Significado |
 |---|---|---|
-| `throw_id` | str | Id del lanzamiento. **Provisional:** `<session_id>-<nnnn>`, consecutivo por sesión. Pendiente acordar con `coach/` (abajo). |
+| `throw_id` | str | Id del dardo: `<session_id>-<nnnn>`, consecutivo por sesión. Lo genera `scoring/`; `coach/` y `app/` emparejan cada dardo con su lanzamiento por `detected_t_mono_ms`. |
 | `player` | str | Alias (`jugador_1`, `jugador_2`, …). Nunca nombres reales. |
 | `turn` | int | Ronda, empieza en 1; sube cuando termina el último jugador. |
 | `dart_number` | int | 1–3 dentro del turno. |
@@ -53,7 +53,7 @@
 
 ### `dart_undone` — se deshizo un dardo
 
-El jugador corrigió (Backspace). `coach/` debe **descartar** el `dart_scored` con ese `throw_id`; si se vuelve a anotar, llega un `dart_scored` nuevo con otro `throw_id`.
+El jugador corrigió (Backspace, o un dardo anterior del turno que se reemplazó: entonces los siguientes se deshacen y se vuelven a anotar con `throw_id` nuevo, conservando `detected_t_mono_ms`). Quien lee debe **descartar** el `dart_scored` con ese `throw_id`; si se vuelve a anotar, llega un `dart_scored` nuevo con otro `throw_id`.
 
 ```json
 {"...comunes...": "", "event": "dart_undone", "throw_id": "20261203-181500-0001", "player": "jugador_1", "turn": 1, "dart_number": 1}
@@ -69,8 +69,17 @@ El jugador corrigió (Backspace). `coach/` debe **descartar** el `dart_scored` c
 
 `coach/` puede ignorar cualquier `event` que no conozca: se podrán agregar eventos nuevos sin romperlo.
 
-## Pendiente de acordar entre los dos
+## Acordado
 
-1. **`throw_id`:** ¿lo genera `scoring/` (como hoy) y `coach/` empareja su lanzamiento por tiempo, o `coach/` detecta el lanzamiento primero y `scoring/` reutiliza su id? Con la misma Mac, emparejar por `t_mono_ms` es lo más simple.
-2. **Reloj común:** si es la misma Mac, `t_mono_ms` sirve directamente. Si son dos, alinear con `ts` (NTP) o con un evento de sincronización.
-3. **¿Misma computadora y proyector?** Si son dos Macs, `coach/` necesita acceso al archivo (carpeta compartida) o hay que replantear la unión, sin servidor (principio 3).
+1. **`throw_id`:** lo genera `scoring/`; el lado del lanzamiento empareja por `detected_t_mono_ms` (ver `docs/2026-12-03-contrato-coach-scoring.md`).
+2. **Reloj común:** todo corre en la misma Mac, así que `t_mono_ms` y `detected_t_mono_ms` se comparan directamente.
+3. **Misma computadora y proyector:** sí. `app/` abre `scoring/` en otro proceso de la misma Mac y maneja el proyector.
+
+## Qué más lee `app/`
+
+Fuera de este formato, y sin garantía de que no cambie, `app/` lee de `scoring/`:
+
+- En `scoring/logs/<session_id>/diagnostics.jsonl`: los eventos `takeout`, `collection_started` y `collection_ended` (para saber que sacaron los dardos) y si la última línea es `shutdown`.
+- En `scoring/settings.local.toml`: `saved_at` de cada calibración.
+
+Si `scoring/` cambia esos eventos o campos, avisa a `app/`: no se rompe nada, pero se pierden los avisos y la ronda se cierra con **Siguiente ronda**.

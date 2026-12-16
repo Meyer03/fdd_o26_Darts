@@ -2,6 +2,8 @@
 
 Registro de decisiones, mediciones y ajustes de `coach/` durante la implementación del MVP.
 
+> **Nota (2026-12-16):** la entrega final es `app/`, que copia de `coach/` la pose, las métricas, las reglas y el lector de dardos. Los pendientes de abajo se quedaron en `coach/`; lo que se probó después está en `app/README.md` ("Límites conocidos y resultados").
+
 ## Rendimiento
 
 ### 2026-12-03 — Pose con cámara real (plan, Tarea 3, Step 4)
@@ -189,4 +191,4 @@ Limitaciones conocidas:
 
 ## Aceptación
 
-(pendiente)
+No hay registro de la aceptación de `coach/` (Tarea 15 del plan). La integración con la `scoring/` real se hizo en `app/` en vez de en `coach/`; sus pruebas y pendientes están en `app/README.md`.

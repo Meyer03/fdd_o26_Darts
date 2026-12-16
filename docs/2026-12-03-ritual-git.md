@@ -13,6 +13,7 @@ Este repo (`Meyer03/fdd_o26_Darts`) es un repo de equipo, no un fork del curso. 
 
 1. **Nunca se trabaja en `main`.** `main` es la copia común del equipo; todo cambio entra por pull request.
 2. **Cada quien escribe solo en su carpeta** (el "espejo" del curso):
+   - `app/` — la aplicación de la entrega final (Meyer). Lee `coach/` y abre `scoring/`, pero no los modifica.
    - `coach/` — seguimiento del cuerpo y retroalimentación (Meyer).
    - `scoring/` — detección del dardo y puntaje (compañero).
    - `docs/` — compartido; cambios aquí se avisan al otro antes de abrir el PR.
@@ -23,7 +24,7 @@ Este repo (`Meyer03/fdd_o26_Darts`) es un repo de equipo, no un fork del curso. 
 6. **Todos los comandos de Git los ejecuta una persona.** Commits, pushes, merges, cambios de branch y PRs los hace un humano. Un agente de IA solo propone los comandos exactos y el mensaje del commit; nunca los ejecuta.
 
 ### Convenciones de nombres
-- Branch: `<tipo>-<tema-corto>`, p. ej. `coach-deteccion-lanzamiento`, `scoring-calibracion-diana`, `docs-diseno`.
+- Branch: `<tipo>-<tema-corto>`, p. ej. `app-modo-en-vivo`, `coach-deteccion-lanzamiento`, `scoring-calibracion-diana`, `docs-diseno`.
 - Commit: `<area>: <qué cambió>` en presente, p. ej. `coach: detector de lanzamiento por pico de muñeca`. **Una hipótesis por commit** (ver principios).
 - PR: título igual al commit principal; descripción con *qué*, *por qué* y *evidencia* (logs, métricas antes/después).
 
@@ -68,7 +69,7 @@ git merge origin/main
 git switch -c coach-nombre-de-la-tarea
 ```
 
-Trabaja solo dentro de tu carpeta (`coach/` o `scoring/`).
+Trabaja solo dentro de tu carpeta (`app/`, `coach/` o `scoring/`).
 
 ### Bloque C — ENTREGA
 

@@ -60,3 +60,10 @@ def test_fusion_config_rejects_unknown_method_and_keys(base):
         load_fusion_config(base, {"fusion": {"method": "magic"}})
     with pytest.raises(ValueError):
         load_fusion_config(base, {"fusion": {"foo": 1}})
+
+
+def test_fusion_config_has_mean_agree(base):
+    from dartscore.detection_config import FUSION_METHODS, load_fusion_config
+    assert "mean_agree" in FUSION_METHODS
+    cfg, _ = load_fusion_config(base, {"fusion": {"method": "mean_agree"}})
+    assert cfg.method == "mean_agree" and cfg.mean_max_spread_mm == 12.0

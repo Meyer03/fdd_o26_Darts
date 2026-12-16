@@ -57,7 +57,7 @@ def load_detection_config(config: dict, settings: dict) -> tuple[DetectionConfig
 
 # --- Dos cámaras (día 3): `[fusion]` de config.toml, con sobrescritura por salón ------------------
 
-FUSION_METHODS = ("cam1", "best", "mean", "cross", "cross_checked")
+FUSION_METHODS = ("cam1", "best", "mean", "mean_agree", "cross", "cross_checked")
 
 
 @dataclass(frozen=True)
@@ -68,6 +68,7 @@ class FusionConfig:
     min_cross_deg: float
     max_cross_shift_mm: float
     agree_mm: float
+    mean_max_spread_mm: float
     uncertainty_mm: float
 
     def as_dict(self) -> dict:

@@ -72,7 +72,11 @@ class Fused:
 
 
 def fuse(v1: ViewTip | None, v2: ViewTip | None, cfg) -> Fused | None:
-    """La regla de cfg.method (cam1 | best | mean | cross | cross_checked) sobre las dos pistas."""
+    """La regla de cfg.method (cam1 | best | mean | mean_agree | cross | cross_checked) sobre las dos pistas.
+
+    mean_agree promedia solo si las dos puntas están a ≤ cfg.mean_max_spread_mm; si no, se queda con la
+    cámara 1 (una cámara 2 muy equivocada no arrastra el promedio).
+    """
     if v1 is None and v2 is None:
         return None
     if v1 is None or v2 is None:
@@ -95,6 +99,8 @@ def fuse(v1: ViewTip | None, v2: ViewTip | None, cfg) -> Fused | None:
         return out(v1.tip_mm, "cam1")
     if m == "mean":
         return out(mean, "mean")
+    if m == "mean_agree":
+        return out(mean, "mean") if spread <= cfg.mean_max_spread_mm else out(v1.tip_mm, "cam1")
     if m in ("cross", "cross_checked") and cross is not None and cross_deg >= cfg.min_cross_deg:
         xy = cand["cross"]
         near = all(math.dist(xy, v.tip_mm) <= cfg.max_cross_shift_mm for v in (v1, v2))

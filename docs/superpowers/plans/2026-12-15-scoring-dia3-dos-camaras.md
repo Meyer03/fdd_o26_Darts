@@ -87,6 +87,7 @@
   agree_mm = 5.0
   uncertainty_mm = 2.0
   ```
+  - *Agregado después de la Tarea 6 (sesión `20261215-174606`, 8 pares marcados):* método `mean_agree` y clave `mean_max_spread_mm = 12.0`. Hipótesis: promediar solo cuando las dos puntas coinciden evita que una cámara 2 muy equivocada arrastre el promedio. Medido sobre esos 8 pares: error de la punta (mediana / p90) 6.0 / 9.5 mm con `cam1` → 4.4 / 8.6 mm con `mean_agree`; aciertos 7/8 en los dos. Pruebas: `test_mean_agree_*` en `test_fusion.py` y `test_fusion_config_has_mean_agree`.
 
 - [ ] **Paso 1: pruebas que fallan.** En `test_calibration.py`, un helper `_squashed_H(theta_deg, c=math.cos(math.radians(32)))` que comprime los `CALIBRATION_POINTS_MM` por el factor `c` a lo largo de la dirección `theta` (en mm de la diana), voltea y para pasarlos a la imagen y desplaza a (800, 500), y llama a `compute_homography`.
   - `test_view_azimuth_follows_squashed_direction`: `view_azimuth_deg(_squashed_H(90))` ≈ 90 y `view_azimuth_deg(_squashed_H(45))` ≈ 45 (tolerancia 2°).

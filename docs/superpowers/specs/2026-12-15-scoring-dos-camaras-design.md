@@ -60,6 +60,7 @@ Formas de decidir (`[fusion] method`), todas implementadas y medidas:
 | `cam1` | solo la cámara 1, igual que hoy (control) |
 | `best` | la punta de la cámara con mejor calidad (alargamiento) |
 | `mean` | el punto medio de las dos puntas |
+| `mean_agree` | el punto medio si las dos puntas están a ≤ `mean_max_spread_mm` (12 mm); si no, la cámara 1. Agregado tras la sesión `20261215-174606` |
 | `cross` | el cruce si el ángulo alcanza; si no, `best` |
 | `cross_checked` | el cruce si el ángulo alcanza y queda a ≤ `max_cross_shift_mm` de las dos puntas; si no, `best` |
 

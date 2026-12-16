@@ -96,3 +96,24 @@ def test_fuse_single_view():
         f = fuse(None, v2, cfg(m))
         assert f.source == "cam2" and close(f.board_xy_mm, (3, 4)) and f.spread_mm is None, m
     assert fuse(None, None, cfg("mean")) is None
+
+
+# --- mean_agree: promedio solo si las dos puntas coinciden (hipótesis de la sesión 20261215-174606) ---
+
+def test_mean_agree_averages_when_tips_close():
+    v1 = ViewTip((0.0, 100.0), None, 0.4)
+    v2 = ViewTip((8.0, 100.0), None, 0.9)
+    f = fuse(v1, v2, cfg("mean_agree", mean_max_spread_mm=12.0))
+    assert close(f.board_xy_mm, (4, 100)) and f.source == "mean"
+
+
+def test_mean_agree_keeps_camera_1_when_tips_far():
+    v1 = ViewTip((0.0, 100.0), None, 0.4)
+    v2 = ViewTip((30.0, 100.0), None, 0.9)  # la cámara 2 se equivocó: no arrastra el promedio
+    f = fuse(v1, v2, cfg("mean_agree", mean_max_spread_mm=12.0))
+    assert close(f.board_xy_mm, (0, 100)) and f.source == "cam1"
+
+
+def test_mean_agree_single_view():
+    f = fuse(None, ViewTip((3.0, 4.0), None, 0.5), cfg("mean_agree"))
+    assert f.source == "cam2"

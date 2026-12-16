@@ -99,7 +99,8 @@ class Controller:
                 self.calib_pts = None
         # Cámara 2 (día 3): su calibración va en [calibration_2]. El marcador sigue en px de la cámara 1.
         self.frame_size2: tuple[int, int] | None = None  # lo actualiza la app; None = sin cámara 2
-        self.calibrating_camera: int | None = None  # la fija el primer clic de la calibración
+        self.calibrating_camera: int | None = None  # la cámara que se está calibrando (una a la vez)
+        self._calib_next: list[int] = []  # cámaras que siguen tras la actual (K: 1 → 2)
         self.view_angle_deg2: float | None = None
         self.board_minor_px2: float | None = None
         self.calib_pts2 = load_calibration(self.settings_path, "calibration_2")
@@ -158,6 +159,8 @@ class Controller:
                 self.input_text = self.input_text[:-1]
             else:
                 self.undo_last()
+        elif self.calibrating is not None and key in (ord("1"), ord("2")):
+            self._calibrate_camera(key - ord("0"))
         elif self.calibrating is None and chr(key).upper() in INPUT_CHARS and key < 128:
             if len(self.input_text) < MAX_INPUT_LEN:
                 self.input_text += chr(key).upper()
@@ -172,9 +175,10 @@ class Controller:
 
     def _on_esc(self) -> None:
         if self.calibrating is not None:
-            self.calibrating = None
-            self.calibrating_camera = None
-            self._say("Calibracion cancelada.")
+            cam = self.calibrating_camera
+            self.calibrating, self.calibrating_camera, self._calib_next = None, None, []
+            kept = " (lo ya guardado se queda)" if cam == 2 and self.H is not None else ""
+            self._say(f"Calibracion de la camara {cam} cancelada{kept}.")
             return
         now = self._clock_ns()
         if self._esc_ns is not None and now - self._esc_ns <= ESC_CONFIRM_NS:
@@ -353,14 +357,25 @@ class Controller:
         if self.frame_size is None and self.frame_size2 is None:
             self._say("Sin camara: no se puede calibrar.", error=True)
             return
-        self.calibrating = []
-        self.calibrating_camera = None
         self.input_text = ""
-        if self.frame_size2 is not None:
-            self._say(f"Calibrar: da los 4 clics en la vista de la camara que quieres calibrar "
-                      f"(cruce {CALIBRATION_LABELS[0]} primero). Esc cancela.")
-        else:
-            self._say(f"Calibrar: clic en el cruce {CALIBRATION_LABELS[0]} (borde exterior del doble). Esc cancela.")
+        cams = [c for c, size in ((1, self.frame_size), (2, self.frame_size2)) if size is not None]
+        self._calib_next = cams[1:]
+        self._begin_camera(cams[0])
+
+    def _begin_camera(self, camera: int) -> None:
+        """Empieza (o reinicia) los 4 clics de una cámara; se ve sola y en grande."""
+        self.calibrating, self.calibrating_camera = [], camera
+        other = " | 1/2 cambia de camara" if self.frame_size2 is not None else ""
+        self._say(f"Calibrar camara {camera}: clic en el cruce {CALIBRATION_LABELS[0]} "
+                  f"(borde exterior del doble, 1/4). Esc cancela{other}.")
+
+    def _calibrate_camera(self, camera: int) -> None:
+        """Tecla 1 o 2 durante la calibración: calibrar solo esa cámara."""
+        size = self.frame_size if camera == 1 else self.frame_size2
+        if size is None:
+            return
+        self._calib_next = []
+        self._begin_camera(camera)
 
     def handle_click(self, u: float, v: float, camera: int = 1) -> None:
         """Clic en px del cuadro de `camera` (1 o 2): calibra o corrige un dardo."""
@@ -370,9 +385,7 @@ class Controller:
             else:
                 self.click_dart(u, v)
             return
-        if self.calibrating_camera is None:
-            self.calibrating_camera = camera
-        elif camera != self.calibrating_camera:
+        if camera != self.calibrating_camera:
             self._say(f"Sigue en la camara {self.calibrating_camera}: clic en el cruce "
                       f"{CALIBRATION_LABELS[len(self.calibrating)]}.", error=True)
             return
@@ -382,6 +395,7 @@ class Controller:
             self._say(f"Calibrar camara {camera}: clic en el cruce {CALIBRATION_LABELS[n]} ({n + 1}/4). Esc cancela.")
             return
         pts, self.calibrating, self.calibrating_camera = self.calibrating, None, None
+        following, self._calib_next = self._calib_next, []
         try:
             H = compute_homography(pts)
         except ValueError as e:
@@ -421,6 +435,11 @@ class Controller:
             if sep < self.min_camera_separation_deg:
                 self._say(f"Las camaras miran casi desde el mismo lado ({sep:.0f} grados). "
                           "Mueve una al otro lado y pulsa K.", error=True)
+        if following:  # K calibra las dos seguidas: ahora la siguiente, sola y en grande
+            done, err = self.message, self.message_is_error
+            self._calib_next = following[1:]
+            self._begin_camera(following[0])
+            self._say(f"{done} Ahora {self.message[0].lower()}{self.message[1:]}", error=err)
 
     def _click_camera_2(self, u: float, v: float) -> None:
         """Clic de corrección en la vista de la cámara 2: se lleva a px de la cámara 1 por la diana."""

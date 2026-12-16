@@ -461,10 +461,14 @@ def _squashed_pts(theta_deg, c=math.cos(math.radians(32)), center=(960, 540)):
     return out
 
 
-def test_first_calibration_click_picks_camera_2(env, tmp_path):
+def test_calibration_key_2_switches_to_camera_2(env, tmp_path):
+    # Antes: el primer clic elegía la cámara. Ahora (pedido de la persona): K empieza por la 1 y la tecla 2 cambia.
     ctrl, events, _ = env
     ctrl.frame_size, ctrl.frame_size2 = (1920, 1080), (1280, 720)
     ctrl.handle_key(ord("k"))
+    assert ctrl.calibrating_camera == 1
+    ctrl.handle_key(ord("2"))
+    assert ctrl.calibrating_camera == 2 and ctrl.calibrating == []
     for u, v in CAM2_PTS:
         ctrl.handle_click(u, v, camera=2)
     assert ctrl.calibrating is None
@@ -510,7 +514,7 @@ def test_close_cameras_warn_on_calibration(env):
     from synth import camera_pts
     for u, v in camera_pts(100):
         ctrl.handle_click(u, v, camera=1)
-    ctrl.handle_key(ord("k"))
+    assert ctrl.calibrating_camera == 2  # sigue sola con la cámara 2
     for u, v in camera_pts(80):
         ctrl.handle_click(u, v, camera=2)
     sep = [e for e in events("diag") if e["event"] == "camera_separation"][-1]
@@ -528,7 +532,7 @@ def test_opposite_cameras_do_not_warn(env):
     ctrl.handle_key(ord("k"))
     for u, v in camera_pts(180):
         ctrl.handle_click(u, v, camera=1)
-    ctrl.handle_key(ord("k"))
+    assert ctrl.calibrating_camera == 2  # sigue sola con la cámara 2
     for u, v in camera_pts(330):
         ctrl.handle_click(u, v, camera=2)
     sep = [e for e in events("diag") if e["event"] == "camera_separation"][-1]
@@ -548,3 +552,62 @@ def test_single_camera_calibration_unchanged(env, tmp_path):
     assert np.allclose(load_calibration(tmp_path / "settings.local.toml"), pts)
     assert load_calibration(tmp_path / "settings.local.toml", "calibration_2") is None
     assert [e for e in events("diag") if e["event"] == "calibration_saved"][-1]["camera"] == 1
+
+
+
+# --- Calibración de una cámara a la vez (pedido de la persona, día 3) ---------------------------
+
+def test_calibration_goes_camera_1_then_camera_2(env, tmp_path):
+    ctrl, events, _ = env
+    from synth import camera_pts
+    ctrl.frame_size, ctrl.frame_size2 = (1920, 1080), (1920, 1080)
+    ctrl.handle_key(ord("k"))
+    assert ctrl.calibrating_camera == 1
+    for u, v in camera_pts(150):
+        ctrl.handle_click(u, v, camera=1)
+    assert ctrl.calibrating == [] and ctrl.calibrating_camera == 2
+    assert "camara 2" in ctrl.message
+    for u, v in camera_pts(30):
+        ctrl.handle_click(u, v, camera=2)
+    assert ctrl.calibrating is None and ctrl.calibrating_camera is None
+    assert ctrl.H is not None and ctrl.H2 is not None
+    assert [e["camera"] for e in events("diag") if e["event"] == "calibration_saved"] == [1, 2]
+
+
+def test_esc_on_camera_2_keeps_camera_1(env, tmp_path):
+    ctrl, events, _ = env
+    from synth import camera_pts
+    ctrl.frame_size, ctrl.frame_size2 = (1920, 1080), (1920, 1080)
+    ctrl.handle_key(ord("k"))
+    for u, v in camera_pts(150):
+        ctrl.handle_click(u, v, camera=1)
+    ctrl.handle_click(10, 10, camera=2)
+    ctrl.handle_key(27)
+    assert ctrl.calibrating is None and ctrl.H is not None and ctrl.H2 is None
+    assert load_calibration(tmp_path / "settings.local.toml", "calibration_2") is None
+
+
+def test_key_1_restarts_on_camera_1(env):
+    ctrl, _, _ = env
+    ctrl.frame_size, ctrl.frame_size2 = (1920, 1080), (1920, 1080)
+    ctrl.handle_key(ord("k"))
+    ctrl.handle_key(ord("2"))
+    ctrl.handle_click(10, 10, camera=2)
+    ctrl.handle_key(ord("1"))
+    assert ctrl.calibrating_camera == 1 and ctrl.calibrating == []
+    assert ctrl.input_text == ""  # las teclas 1/2 no se escriben como puntaje mientras se calibra
+
+
+def test_key_2_without_second_camera_does_nothing(env):
+    ctrl, _, _ = env
+    ctrl.frame_size = (1920, 1080)
+    ctrl.handle_key(ord("k"))
+    ctrl.handle_key(ord("2"))
+    assert ctrl.calibrating_camera == 1
+
+
+def test_calibration_starts_on_camera_2_when_camera_1_missing(env):
+    ctrl, _, _ = env
+    ctrl.frame_size, ctrl.frame_size2 = None, (1920, 1080)
+    ctrl.handle_key(ord("k"))
+    assert ctrl.calibrating_camera == 2

@@ -89,7 +89,7 @@ Formas de decidir (`[fusion] method`), todas implementadas y medidas:
 - **Las dos cámaras se ven al mismo tiempo, lado a lado** (pedido de la persona, 2026-12-15).
 - Cada vista muestra **solo la diana** (recortada hasta el anillo centinela, 280 mm, con un margen), para que se vea casi del tamaño de hoy aunque cada vista tenga la mitad del ancho. Una cámara sin calibrar muestra su cuadro completo para poder dar los clics. Esta es una decisión del agente: con el cuadro completo, la diana quedaría a ~130 px y no se podría corregir con clic.
 - Los dardos detectados se dibujan en las dos vistas, cada una con su calibración.
-- `K` empieza a calibrar. Los 4 clics se dan en la vista de la cámara que se quiere calibrar: el primer clic decide cuál, y los clics en la otra vista se ignoran con un aviso.
+- `K` empieza a calibrar, **una cámara a la vez**: primero la cámara 1, que se ve sola, completa y con todo el ancho; al cuarto clic sigue sola la cámara 2. Las teclas `1` y `2` calibran solo esa cámara; `Esc` cancela lo que falta (lo guardado se queda). Hay una lupa ×6 junto al cursor y un dibujo de la diana que marca el cruce que sigue. *Cambio del 2026-12-15, pedido tras usarla:* antes las dos vistas se veían a la vez, muy pequeñas, y el primer clic elegía la cámara.
 - Un clic en cualquiera de las dos vistas corrige el dardo, por la misma tubería de siempre.
 - Con una sola cámara, la pantalla es la de hoy.
 - El panel muestra, por cámara: resolución y estado, tamaño de la diana, ángulo, y la separación entre cámaras.

@@ -27,7 +27,7 @@ from dartscore.eventlog import EventLog, new_session_id, write_current_session
 from dartscore.fixtures import CaptureWriter
 from dartscore.pairing import PairDecision, PairWaiter, SecondView
 from dartscore.proposal import propose
-from dartscore.ui import board_overlay, display_Hs, layout2, render_views, window_to_frame
+from dartscore.ui import board_overlay, layout2, render_views, screen_views, window_to_frame
 from dartscore.vision import board_geometry, crop_bgr, crop_gray
 from dartscore.watcher import BoardWatcher, DartLanded, Rejected, Takeout
 
@@ -107,12 +107,15 @@ def main(argv: list[str] | None = None) -> int:
     frames_seen, last_frame_t, perf_t0 = 0, None, time.monotonic_ns()
     frames2_seen, last_frame2_t = 0, None
 
+    cursor: list = [None]  # (cámara, u, v) bajo el ratón: la lupa de la calibración
+
     def on_mouse(event, x, y, flags, param):
-        if event == cv2.EVENT_LBUTTONDOWN:
-            hit = window_to_frame(views, x, y)
-            if hit is not None:
-                cam, u, v = hit
-                ctrl.handle_click(u, v, camera=cam)
+        hit = window_to_frame(views, x, y)
+        if event == cv2.EVENT_MOUSEMOVE:
+            cursor[0] = hit
+        elif event == cv2.EVENT_LBUTTONDOWN and hit is not None:
+            cam, u, v = hit
+            ctrl.handle_click(u, v, camera=cam)
 
     cv2.namedWindow(WINDOW, cv2.WINDOW_AUTOSIZE)
     cv2.setMouseCallback(WINDOW, on_mouse)
@@ -165,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
                     if ms is not None:
                         detect_ms.append(ms)
                 sizes = [ctrl.frame_size] + ([ctrl.frame_size2] if camera2 is not None else [])
-                views = layout2(sizes, display_Hs(ctrl, n_cams), display_w)
+                views = screen_views(ctrl, sizes, display_w)
                 for i, H in enumerate([ctrl.H, ctrl.H2][:n_cams]):
                     if H is not None and overlay_for[i] is not H:
                         overlays[i], overlay_for[i] = board_overlay(H), H
@@ -186,7 +189,8 @@ def main(argv: list[str] | None = None) -> int:
                         info["separation"] = f"{ctrl.camera_separation_deg:.0f} grados"
                     frames.append(frame2)
                     statuses.append(camera2.status)
-                cv2.imshow(WINDOW, render_views(frames, ctrl, views, overlays[:n_cams], statuses, info))
+                cv2.imshow(WINDOW, render_views(frames, ctrl, views, overlays[:n_cams], statuses, info,
+                                                cursor=cursor[0] if ctrl.calibrating is not None else None))
                 ctrl.handle_key(cv2.waitKey(1))
                 if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
                     ctrl.quit = True

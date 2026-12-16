@@ -15,6 +15,7 @@ import numpy as np
 
 from dartscore.board import (
     CALIBRATION_LABELS,
+    CALIBRATION_POINTS_MM,
     R_BULL_INNER_MM,
     R_BULL_OUTER_MM,
     R_DOUBLE_INNER_MM,
@@ -39,6 +40,10 @@ RING_SAMPLES = 90
 LABEL_RADIUS_MM = 190.0
 VIEW_RADIUS_MM = 280.0  # con dos cámaras, cada vista muestra la diana hasta el anillo centinela
 VIEW_MARGIN_MM = 20.0
+LOUPE_ZOOM = 6  # la lupa de la calibración amplía 6 veces el cuadro original
+LOUPE_HALF_PX = 22  # media ventana de la lupa, en px del cuadro original
+GUIDE_SIZE = 180  # dibujo de la diana que dice qué cruce toca
+GUIDE_NEXT = (0, 220, 255)  # amarillo: el cruce que sigue
 
 
 @dataclass(frozen=True)
@@ -136,6 +141,78 @@ def display_Hs(ctrl, n_cameras: int) -> list[np.ndarray | None]:
     return Hs
 
 
+def screen_views(ctrl, frame_sizes: list, display_width_px: int) -> list[View]:
+    """Vistas de la ventana: al calibrar, solo esa cámara, completa y con todo el ancho; si no, layout2."""
+    cam = getattr(ctrl, "calibrating_camera", None)
+    if ctrl.calibrating is not None and cam is not None and cam <= len(frame_sizes) and frame_sizes[cam - 1]:
+        lay = layout(frame_sizes[cam - 1], display_width_px)
+        w, h = frame_sizes[cam - 1]
+        return [View(cam, 0, 0, lay.view_w, lay.view_h, (0, 0, w, h), lay.scale, lay.view_w)]
+    return layout2(frame_sizes, display_Hs(ctrl, len(frame_sizes)), display_width_px)
+
+
+def guide_point(n: int) -> tuple[float, float]:
+    """Dónde cae el cruce n de la calibración en el dibujo guía (20 arriba)."""
+    c, r = GUIDE_SIZE / 2, GUIDE_SIZE / 2 - 22
+    x, y = CALIBRATION_POINTS_MM[n]
+    return c + r * x / R_DOUBLE_OUTER_MM, c - r * y / R_DOUBLE_OUTER_MM
+
+
+def calibration_guide(n: int) -> np.ndarray:
+    """Dibujo pequeño de la diana con los números, los cruces ya dados y el que sigue (n)."""
+    g = np.full((GUIDE_SIZE, GUIDE_SIZE, 3), 30, np.uint8)
+    c, r = GUIDE_SIZE / 2, GUIDE_SIZE / 2 - 22
+    ci = (int(c), int(c))
+    for rr in (r, r * R_DOUBLE_INNER_MM / R_DOUBLE_OUTER_MM, r * R_TREBLE_OUTER_MM / R_DOUBLE_OUTER_MM):
+        cv2.circle(g, ci, int(rr), GRAY, 1, cv2.LINE_AA)
+    for k in range(len(SECTOR_ORDER)):
+        a = math.radians(TOP_DEG + SECTOR_WIDTH_DEG / 2 - k * SECTOR_WIDTH_DEG)
+        cv2.line(g, ci, (int(c + r * math.cos(a)), int(c - r * math.sin(a))), (90, 90, 90), 1, cv2.LINE_AA)
+    for k, num in enumerate(SECTOR_ORDER):
+        a = math.radians(TOP_DEG - k * SECTOR_WIDTH_DEG)
+        u, v = c + (r + 12) * math.cos(a), c - (r + 12) * math.sin(a)
+        cv2.putText(g, str(num), (int(u - 7), int(v + 4)), FONT, 0.32, WHITE, 1, cv2.LINE_AA)
+    for i in range(4):
+        u, v = guide_point(i)
+        if i < n:
+            cv2.circle(g, (int(round(u)), int(round(v))), 5, CYAN, -1, cv2.LINE_AA)
+    u, v = guide_point(n)
+    cv2.circle(g, (int(round(u)), int(round(v))), 11, GUIDE_NEXT, 2, cv2.LINE_AA)
+    cv2.circle(g, (int(round(u)), int(round(v))), 5, GUIDE_NEXT, -1)
+    return g
+
+
+def _draw_loupe(img, frame, view: View, cursor_uv, clicked) -> None:
+    """Recuadro ampliado alrededor del cursor, con una cruz, para atinar al alambre."""
+    u, v = cursor_uv
+    fh, fw = frame.shape[:2]
+    half = LOUPE_HALF_PX
+    cx, cy = int(round(u)), int(round(v))
+    x0, y0 = cx - half, cy - half
+    patch = np.zeros((2 * half + 1, 2 * half + 1, 3), np.uint8)
+    sx0, sy0, sx1, sy1 = max(0, x0), max(0, y0), min(fw, cx + half + 1), min(fh, cy + half + 1)
+    if sx1 > sx0 and sy1 > sy0:
+        patch[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = frame[sy0:sy1, sx0:sx1]
+    big = cv2.resize(patch, None, fx=LOUPE_ZOOM, fy=LOUPE_ZOOM, interpolation=cv2.INTER_NEAREST)
+    side = big.shape[0]
+    mid = half * LOUPE_ZOOM + LOUPE_ZOOM // 2
+    for p in clicked:
+        pu, pv = (p[0] - x0) * LOUPE_ZOOM + LOUPE_ZOOM // 2, (p[1] - y0) * LOUPE_ZOOM + LOUPE_ZOOM // 2
+        if 0 <= pu < side and 0 <= pv < side:
+            cv2.drawMarker(big, (int(pu), int(pv)), CYAN, cv2.MARKER_CROSS, 30, 2)
+    cv2.line(big, (mid, 0), (mid, mid - 8), RED, 1)
+    cv2.line(big, (mid, mid + 8), (mid, side - 1), RED, 1)
+    cv2.line(big, (0, mid), (mid - 8, mid), RED, 1)
+    cv2.line(big, (mid + 8, mid), (side - 1, mid), RED, 1)
+    cv2.rectangle(big, (0, 0), (side - 1, side - 1), WHITE, 2)
+    screen_u = (u - view.src[0]) * view.scale
+    lx = 10 if screen_u > view.w / 2 else view.w - side - 10  # del lado contrario al cursor
+    ly = 50
+    if lx < 0 or ly + side > view.h:
+        return
+    img[ly:ly + side, lx:lx + side] = big
+
+
 def board_overlay(H: np.ndarray) -> dict:
     """Polilíneas (en px del cuadro original) de anillos y bordes de sector, y posición de los números."""
     lines = []
@@ -160,7 +237,7 @@ def _text(img, s, org, color=WHITE, scale=0.6, thick=1):
     cv2.putText(img, s, (int(org[0]), int(org[1])), FONT, scale, color, thick, cv2.LINE_AA)
 
 
-def _draw_view(img, frame, view: View, ctrl, overlay, camera_status: str) -> None:
+def _draw_view(img, frame, view: View, ctrl, overlay, camera_status: str, cursor=None) -> None:
     """Dibuja una cámara en `img` (el recorte de la ventana que le toca, de view.w×view.h)."""
     small = view.w < 600
     if frame is None:
@@ -193,8 +270,14 @@ def _draw_view(img, frame, view: View, ctrl, overlay, camera_status: str) -> Non
                 cv2.drawMarker(img, (int(u), int(v)), CYAN, cv2.MARKER_CROSS, 24, 2)
                 _text(img, CALIBRATION_LABELS[i], (u + 8, v - 8), CYAN, 0.6)
         n = len(ctrl.calibrating)
-        _text(img, f"CALIBRAR: clic en cruce {CALIBRATION_LABELS[n]} ({n + 1}/4)" + ("" if small else "  Esc cancela"),
-              (12, 30), CYAN, 0.55 if small else 0.8, 2)
+        _text(img, f"CALIBRAR CAMARA {view.camera}: clic en cruce {CALIBRATION_LABELS[n]} ({n + 1}/4)"
+              + ("" if small else "  Esc cancela"), (12, 30), CYAN, 0.55 if small else 0.8, 2)
+        g = calibration_guide(n)
+        gy = view.h - GUIDE_SIZE - 10
+        if gy > 40 and GUIDE_SIZE + 10 < view.w:
+            img[gy:gy + GUIDE_SIZE, 10:10 + GUIDE_SIZE] = g
+        if cursor is not None and cursor[0] == view.camera:
+            _draw_loupe(img, frame, view, cursor[1:], ctrl.calibrating)
 
 
 def _draw_darts(img, ctrl, view: View, at) -> None:
@@ -279,13 +362,15 @@ def _wrap(text: str, width: int) -> list[str]:
 
 
 def render_views(frames: list, ctrl, views: list[View], overlays: list, statuses: list[str],
-                 info: dict) -> np.ndarray:
+                 info: dict, cursor: tuple | None = None) -> np.ndarray:
     """Ventana completa con una o dos cámaras (día 3) y el marcador a la derecha."""
     left = max(max(v.area_w, v.x0 + v.w) for v in views)
     h = max(max(v.y0 + v.h for v in views), MIN_H)
     canvas = np.zeros((h, left + PANEL_W, 3), dtype=np.uint8)
-    for frame, view, overlay, status in zip(frames, views, overlays, statuses):
-        _draw_view(canvas[view.y0:view.y0 + view.h, view.x0:view.x0 + view.w], frame, view, ctrl, overlay, status)
+    for view in views:  # cada vista toma el cuadro, la guía y el estado de su cámara
+        i = view.camera - 1
+        _draw_view(canvas[view.y0:view.y0 + view.h, view.x0:view.x0 + view.w], frames[i], view, ctrl,
+                   overlays[i] if i < len(overlays) else None, statuses[i], cursor)
     _draw_panel(canvas, left, ctrl, info)
     return canvas
 

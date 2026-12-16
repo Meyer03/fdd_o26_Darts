@@ -141,3 +141,53 @@ def test_dart_point_on_camera_2_projects_through_board(tmp_path):
     assert np.allclose(dart_point(ctrl, tip1, 2), board_to_image(H2, 0.0, 103.0), atol=0.5)
     ctrl.H2 = None
     assert dart_point(ctrl, tip1, 2) is None
+
+
+# --- Calibración de una cámara a la vez, con lupa y guía ----------------------------------------
+
+def _calibrating(tmp_path, camera):
+    ctrl = make_ctrl(tmp_path)
+    ctrl.frame_size, ctrl.frame_size2 = (1920, 1080), (1280, 720)
+    ctrl.handle_key(ord("k"))
+    if camera == 2:
+        ctrl.handle_key(ord("2"))
+    return ctrl
+
+
+def test_calibration_shows_only_the_calibrating_camera_full(tmp_path):
+    from dartscore.ui import screen_views
+    ctrl = _calibrating(tmp_path, 2)
+    (v,) = screen_views(ctrl, [(1920, 1080), (1280, 720)], 1600)
+    assert v.camera == 2 and v.src == (0, 0, 1280, 720)
+    assert v.w == 1600 - PANEL_W  # usa todo el ancho de las cámaras
+
+
+def test_screen_views_without_calibration_are_side_by_side(tmp_path):
+    from dartscore.ui import layout2, screen_views
+    ctrl = make_ctrl(tmp_path)
+    ctrl.H, ctrl.H2 = H1, H2
+    sizes = [(1920, 1080), (1280, 720)]
+    assert screen_views(ctrl, sizes, 1600) == layout2(sizes, [H1, H2], 1600)
+
+
+def test_loupe_magnifies_around_cursor(tmp_path):
+    from dartscore.ui import LOUPE_ZOOM, render_views, screen_views
+    ctrl = _calibrating(tmp_path, 1)
+    f1 = np.zeros((1080, 1920, 3), np.uint8)
+    f1[300, 500] = 255  # un píxel blanco: en la vista reducida casi desaparece
+    views = screen_views(ctrl, [(1920, 1080), (1280, 720)], 1600)
+    plain = render_views([f1, None], ctrl, views, [None, None], ["ok", "ok"], {})
+    zoomed = render_views([f1, None], ctrl, views, [None, None], ["ok", "ok"], {}, cursor=(1, 500.0, 300.0))
+    white = lambda img: int((img[:, :1600 - PANEL_W] == 255).all(axis=2).sum())
+    assert white(zoomed) >= white(plain) + LOUPE_ZOOM * LOUPE_ZOOM
+
+
+def test_guide_marks_next_calibration_point():
+    from dartscore.ui import GUIDE_NEXT, GUIDE_SIZE, calibration_guide, guide_point
+    for n in range(4):
+        g = calibration_guide(n)
+        assert g.shape == (GUIDE_SIZE, GUIDE_SIZE, 3)
+        u, v = guide_point(n)
+        assert tuple(int(c) for c in g[int(v), int(u)]) == GUIDE_NEXT
+    u0, v0 = guide_point(0)  # 20/5: arriba a la izquierda del centro
+    assert v0 < GUIDE_SIZE / 2 and u0 < GUIDE_SIZE / 2

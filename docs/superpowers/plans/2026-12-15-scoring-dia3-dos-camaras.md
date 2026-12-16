@@ -277,6 +277,8 @@
 
 ## Fase 2 — Medir cuál decisión acierta más (Tareas 6–8)
 
+> *Cambio posterior a las Tareas 2 y 4 (2026-12-15, pedido de la persona):* la calibración va de una cámara a la vez (`K`: 1 → 2; `1`/`2` eligen; `Esc` cancela lo que falta), la vista de la cámara que se calibra ocupa todo el ancho (`ui.screen_views`), con lupa (`LOUPE_ZOOM` = 6) y guía (`calibration_guide`). Pruebas: `test_calibration_goes_camera_1_then_camera_2`, `test_esc_on_camera_2_keeps_camera_1`, `test_key_1_restarts_on_camera_1`, `test_key_2_without_second_camera_does_nothing`, `test_calibration_starts_on_camera_2_when_camera_1_missing`, `test_calibration_shows_only_the_calibrating_camera_full`, `test_loupe_magnifies_around_cursor` y `test_guide_marks_next_calibration_point`. `test_first_calibration_click_picks_camera_2` pasó a `test_calibration_key_2_switches_to_camera_2`, y las dos pruebas de separación ya no pulsan `K` otra vez.
+
 ### Tarea 6: `fusion.py` (las pistas y los métodos) y `evaluate_pair`
 
 **Archivos:**

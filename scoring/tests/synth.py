@@ -66,3 +66,29 @@ def draw_dart(img: np.ndarray, tip: tuple[float, float], angle_deg: float, lengt
     tri = np.array([p1 - n * 2, p1 + d * 25 + n * flight / 2, p1 + d * 25 - n * flight / 2])
     cv2.fillConvexPoly(out, np.round(tri).astype(np.int32), color)
     return out
+
+
+def camera_pts(azimuth_deg: float, tilt_deg: float = 32.0, distance_mm: float = 1200.0,
+               focal_px: float = 1400.0, center=(960.0, 540.0)) -> list:
+    """Los 4 puntos de calibración vistos por una cámara de perspectiva real (día 3).
+
+    La cámara está del lado `azimuth_deg` de la diana (grados en mm de la diana: 0 = lado del 6,
+    90 = lado del 20, antihorario), inclinada `tilt_deg` respecto a la perpendicular, y mira al centro.
+    """
+    import math
+    import numpy as np
+    from dartscore.board import CALIBRATION_POINTS_MM
+
+    a, t = math.radians(azimuth_deg), math.radians(tilt_deg)
+    cam = distance_mm * np.array([math.sin(t) * math.cos(a), math.sin(t) * math.sin(a), math.cos(t)])
+    fwd = -cam / np.linalg.norm(cam)
+    up0 = np.array([0.0, 1.0, 0.0]) if abs(fwd[1]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    right = np.cross(fwd, up0)
+    right /= np.linalg.norm(right)
+    down = np.cross(fwd, right)
+    out = []
+    for x, y in CALIBRATION_POINTS_MM:
+        p = np.array([x, y, 0.0]) - cam
+        zc = p @ fwd
+        out.append((center[0] + focal_px * (p @ right) / zc, center[1] + focal_px * (p @ down) / zc))
+    return out

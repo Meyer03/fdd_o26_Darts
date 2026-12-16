@@ -1,7 +1,50 @@
 # Estado de scoring/
 
-Plan vigente: `docs/superpowers/plans/2026-12-06-scoring-dia2.md` (día 1: `docs/superpowers/plans/2026-12-03-scoring-dia1.md`)
+Plan vigente: `docs/superpowers/plans/2026-12-15-scoring-dia3-dos-camaras.md` (diseño: `docs/superpowers/specs/2026-12-15-scoring-dos-camaras-design.md`; día 2: `docs/superpowers/plans/2026-12-06-scoring-dia2.md`; día 1: `docs/superpowers/plans/2026-12-03-scoring-dia1.md`)
 Formato de eventos para `coach/`: `docs/2026-12-03-formato-eventos-dardos.md`
+
+## Día 3 — 2026-12-15: dos cámaras (listo para continuar; falta medir en la M1)
+
+Pruebas: `pytest tests` → 285 passed. Casos fijos de una cámara sin cambios: dardos 15/28 (53.6 %), 0 falsos.
+
+**Funciona:**
+- Dos cámaras a la vez: cámara 1 (detecta y marca el ritmo) y cámara 2 (`--camera2 N` o `[camera_2] index`). `python -m dartscore.cameras` dice qué índice tiene cada cámara. Sin `--camera2`, todo queda como el día 2.
+- Calibración por cámara (`[calibration]` y `[calibration_2]`). `K` calibra una cámara a la vez: primero la 1, sola, completa y en grande, y al 4.º clic sigue la 2. `1`/`2` eligen cuál; `Esc` cancela lo que falta. Tiene una lupa ×6 junto al cursor y una guía del cruce que sigue (pedido de la persona tras usar la versión con las dos vistas pequeñas).
+- Separación real entre cámaras (0–180°, por perspectiva: el lado más cercano se ve más grande). Avisa si queda por debajo de 40° (mismo lado). La primera versión no distinguía izquierda de derecha: con cámaras enfrentadas daba 6° en vez de 153°.
+- Durante la partida, las dos vistas van lado a lado y recortadas a la diana. El clic de corrección funciona en cualquiera de las dos.
+- La cámara 2 acompaña a la 1: tras cada dardo espera a que se aquiete (≤ `pair_wait_s` = 0.6 s) y se analiza con la misma heurística. Diag `dart_pair`.
+- **Decisión con las dos cámaras en vivo** (`[fusion] method = "mean_agree"`): si las dos puntas quedan a ≤ 12 mm se usa el punto medio; si no, la cámara 1. Si quedan a más de `agree_mm` = 25 mm, el dardo sale naranja para revisarlo. Si la cámara 2 se pierde o no vio el dardo, se usa la cámara 1 y aparece el aviso "Camara 2 perdida". `dart_detected` lleva `fusion_method`, `fusion_source`, `spread_mm`, `cross_deg` y `camera2_kind`.
+- Herramientas: `--capture` guarda pares en `captures_pair/`; `python -m dartscore.label_tips <raíz> --pairs` marca la punta real en las dos vistas; `python -m dartscore.evaluate_pair <raíz>` compara todos los métodos.
+- El formato de eventos para `coach/` no cambió.
+
+**Medición de métodos** (sesión `20261215-174606`, 8 pares con la punta real marcada en las dos vistas):
+
+| método | aciertos | error de la punta (mediana / p90) |
+|---|---|---|
+| cam1 (como el día 2) | 7/8 | 6.0 / 9.5 mm |
+| **mean_agree** (elegido) | 7/8 | **4.4 / 8.6 mm** |
+| mean | 6/8 | 6.8 / 12.3 mm |
+| cross / cross_checked | 7/8 (= best: líneas a 1–19°, bajo el mínimo de 25°) | 6.0 / 9.5 mm |
+| solo cámara 2 | 4/8 | 8.4 / 25.5 mm |
+
+- Sobre los 23 pares de `20261215-183027` (sin puntas marcadas), `mean_agree` coincide con lo anotado en 22/23. El que cambia es un D18 en el borde exterior del doble que pasaría a 0; no se sabe cuál es el correcto.
+- El cruce de líneas no sirve con cámaras enfrentadas (las líneas salen casi paralelas). Con cámaras a las 10 y a las 2 habría que medirlo de nuevo.
+
+**Partidas (Intel, con `method = cam1`, antes de conectar la fusión):**
+- `20261215-183027`: 30 dardos, 26 automáticos y 4 a mano (13.3 %, `dartscore.baseline`). De los 4: 2 dardos pegados a otro que no se detectaron (T1, T14) y 2 ceros de dardos fuera de la diana. Sin contar los que cayeron fuera, 2 de 28 a mano (7 %). La persona no corrigió ningún automático, pero no se marcaron las puntas: el ~92 % de automáticos correctos supone que los revisó en pantalla.
+- `20261215-174606`: 9 dardos, 7 automáticos, 1 corregido (S18 → S1).
+- Hay 2 ceros más en `183027` que vienen de no pulsar `R` entre los turnos 5 y 6: al recoger, el retiro automático llenó el turno con fallos.
+
+**Rendimiento (Intel, `20261215-183027`):** cámara 1 ~8 fps, cámara 2 ~5.6 fps, bucle ~8 fps (p50 113 ms), `detect_ms_p95` 38 ms, análisis al aquietarse ~240 ms por dardo, espera de la cámara 2 `waited_ms` p50 397 ms (máx. 649). La cámara 2 vio el dardo en 18/23; `not_quiet` 3, `projection` 1, `too_big` 1.
+- Iriun abre a 1280×720 y pasa a 1920×1080 a los pocos segundos. Si la calibración guardada es de 1080p, la cámara 2 se desactiva al arrancar y hay que pulsar `K` (aviso "La calibracion de la camara 2 es de otra resolucion"). La persona decidió dejarlo así.
+- Separación usada: 152–168°, cámaras enfrentadas, una de cada lado y a la altura del centro.
+
+**No funciona / falta:**
+- No se ha medido en la M1 (8 GB).
+- Las dos calibraciones no coinciden entre sí: el mismo punto marcado en las dos vistas queda a 3–11 mm, siempre en la misma dirección. Limita lo que puede ganar la fusión. La lupa debería ayudar; falta medirlo con puntas marcadas.
+- Los dardos pegados a otro siguen sin detectarse (falla conocida desde el día 1).
+- `mean_agree` y los 12 mm salieron de solo 8 dardos con verdad. Falta una sesión de unos 30 dardos con `label_tips --pairs` para confirmarlo.
+- No hay casos fijos de pares en `tests/fixtures_pair/` (Tarea 7 del plan): los pares viven en `logs/`.
 
 ## Día 2 — 2026-12-06 (en curso: falta la sesión de casos fijos con ≥ 40 dardos)
 

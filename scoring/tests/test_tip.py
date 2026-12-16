@@ -19,3 +19,12 @@ def test_tip_none_on_empty():
     assert locate_tip(np.zeros((50, 50), bool)) is None
 
 
+
+
+def test_tip_axis_points_to_tip():
+    tip = (150.0, 160.0)
+    comp = draw_dart(np.zeros((300, 300), np.uint8), tip, 30) > 0
+    t = locate_tip(comp)
+    to_tip = np.array(tip) - np.array(t.center)
+    assert abs(math.hypot(*t.axis) - 1) < 1e-9
+    assert float(np.dot(t.axis, to_tip)) > 0.95 * float(np.linalg.norm(to_tip))

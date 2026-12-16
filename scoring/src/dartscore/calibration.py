@@ -74,6 +74,61 @@ def viewing_geometry(H: np.ndarray) -> tuple[float, float, float]:
     return angle, major, minor
 
 
+def view_azimuth_deg(H: np.ndarray) -> float:
+    """Dirección (sobre la diana, en [0, 180)) desde donde mira la cámara (día 3).
+
+    Es la dirección del diámetro proyectado más corto del aro de dobles: la diana se ve encogida
+    en la dirección hacia la cámara. Grados con x a la derecha y y hacia arriba, antihorario desde +x.
+    """
+    best_a, best_d = 0.0, math.inf
+    for a in np.linspace(0, math.pi, VIEW_SAMPLES, endpoint=False):
+        dx, dy = R_DOUBLE_OUTER_MM * math.cos(a), R_DOUBLE_OUTER_MM * math.sin(a)
+        d = math.dist(board_to_image(H, dx, dy), board_to_image(H, -dx, -dy))
+        if d < best_d:
+            best_a, best_d = float(a), d
+    return math.degrees(best_a) % 180.0
+
+
+def _area_scale(H: np.ndarray, x: float, y: float, e: float = 1.0) -> float:
+    """Píxeles² que ocupa 1 mm² de la diana alrededor de (x, y)."""
+    p = np.array(board_to_image(H, x, y))
+    a = np.array(board_to_image(H, x + e, y)) - p
+    b = np.array(board_to_image(H, x, y + e)) - p
+    return abs(float(a[0] * b[1] - a[1] * b[0]))
+
+
+def camera_direction_deg(H: np.ndarray) -> float:
+    """De qué lado de la diana está la cámara, en [0, 360) (día 3).
+
+    Por perspectiva, la parte de la diana más cercana a la cámara se ve más grande: la dirección en
+    que crece la escala de área apunta hacia la cámara. Grados en mm de la diana: 0 = lado del 6,
+    90 = lado del 20, antihorario. A diferencia de view_azimuth_deg, distingue izquierda de derecha.
+    """
+    r = R_DOUBLE_OUTER_MM / 2
+    gx = _area_scale(H, r, 0) - _area_scale(H, -r, 0)
+    gy = _area_scale(H, 0, r) - _area_scale(H, 0, -r)
+    return math.degrees(math.atan2(gy, gx)) % 360.0
+
+
+def camera_separation_deg(H1: np.ndarray, H2: np.ndarray) -> float:
+    """Ángulo real en [0, 180] entre los lados desde donde miran dos cámaras (día 3).
+
+    A las 9 y a las 3 da ~180; a las 10 y a las 2, ~120; del mismo lado, cerca de 0.
+    """
+    d = abs(camera_direction_deg(H1) - camera_direction_deg(H2)) % 360.0
+    return min(d, 360.0 - d)
+
+
+def dart_lines_angle_deg(H1: np.ndarray, H2: np.ndarray) -> float:
+    """Ángulo en [0, 90] entre las líneas del eje del dardo que ve cada cámara sobre la diana (día 3).
+
+    Cada cámara ve el dardo como una línea que sale de la punta en su propia dirección de vista;
+    con cámaras enfrentadas las dos líneas son casi paralelas (cerca de 0) y su cruce es impreciso.
+    """
+    d = abs(view_azimuth_deg(H1) - view_azimuth_deg(H2)) % 180.0
+    return min(d, 180.0 - d)
+
+
 # --- Guardar / leer en settings.local.toml -------------------------------------------------
 
 def _toml_value(v) -> str:
@@ -98,10 +153,12 @@ def _dump_toml(data: dict) -> str:
     return "\n".join(out)
 
 
-def save_calibration(path: Path, image_pts: list[Point], frame_w: int, frame_h: int) -> None:
+def save_calibration(path: Path, image_pts: list[Point], frame_w: int, frame_h: int,
+                     section: str = "calibration") -> None:
+    """Guarda la calibración de una cámara; `calibration_2` es la cámara 2. Las otras secciones se conservan."""
     path = Path(path)
     data = tomllib.loads(path.read_text()) if path.exists() else {}
-    data["calibration"] = {
+    data[section] = {
         "points_px": [[float(u), float(v)] for u, v in image_pts],
         "frame_width_px": int(frame_w),
         "frame_height_px": int(frame_h),
@@ -110,11 +167,11 @@ def save_calibration(path: Path, image_pts: list[Point], frame_w: int, frame_h: 
     path.write_text("# Archivo local del salón (ignorado por Git). Lo escribe la app.\n" + _dump_toml(data))
 
 
-def load_calibration(path: Path) -> list[Point] | None:
+def load_calibration(path: Path, section: str = "calibration") -> list[Point] | None:
     path = Path(path)
     if not path.exists():
         return None
-    pts = tomllib.loads(path.read_text()).get("calibration", {}).get("points_px")
+    pts = tomllib.loads(path.read_text()).get(section, {}).get("points_px")
     if not pts or len(pts) != 4:
         return None
     return [(float(u), float(v)) for u, v in pts]

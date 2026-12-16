@@ -44,3 +44,26 @@ def test_missing_key_in_config_raises(base):
 def test_repo_config_loads(base):
     cfg, _ = load_detection_config(base, {})
     assert cfg.enabled is True and cfg.sentinel_outer_mm > cfg.sentinel_inner_mm > cfg.mask_radius_mm
+
+
+def test_fusion_config_loads_and_overrides(base):
+    from dartscore.detection_config import load_fusion_config
+    cfg, overrides = load_fusion_config(base, {"fusion": {"method": "mean"}})
+    assert cfg.method == "mean"
+    assert overrides == ["method"]
+    assert cfg.pair_wait_s == 0.6 and cfg.min_camera_separation_deg == 40.0
+
+
+def test_fusion_config_rejects_unknown_method_and_keys(base):
+    from dartscore.detection_config import load_fusion_config
+    with pytest.raises(ValueError):
+        load_fusion_config(base, {"fusion": {"method": "magic"}})
+    with pytest.raises(ValueError):
+        load_fusion_config(base, {"fusion": {"foo": 1}})
+
+
+def test_fusion_config_has_mean_agree(base):
+    from dartscore.detection_config import FUSION_METHODS, load_fusion_config
+    assert "mean_agree" in FUSION_METHODS
+    cfg, _ = load_fusion_config(base, {"fusion": {"method": "mean_agree"}})
+    assert cfg.method == "mean_agree" and cfg.mean_max_spread_mm == 12.0

@@ -89,3 +89,13 @@ def test_small_elongated_blob_is_not_a_dart():
     assert r.kind == "none" and 100 <= r.area_mm2 < C.min_dart_area_mm2
 
 
+
+
+def test_change_result_axis_is_in_full_frame():
+    tip = (430, 280)
+    r = analyze_change(crop(board_frame(0)), crop(draw_dart(board_frame(1), tip, 60)), GEOM, C)
+    ys, xs = np.nonzero(draw_dart(np.zeros(board_frame(0).shape, np.uint8), tip, 60) > 0)
+    (cx, cy), (ax, ay) = r.axis_px
+    assert math.dist((cx, cy), (xs.mean(), ys.mean())) <= 3
+    to_tip = np.array(tip) - np.array([cx, cy])
+    assert float(np.dot((ax, ay), to_tip)) > 0.95 * float(np.linalg.norm(to_tip))

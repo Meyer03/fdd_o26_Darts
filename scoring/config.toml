@@ -42,3 +42,14 @@ confidence_low = 0.7           # por debajo se resalta para revisar
 click_snap_px = 25.0           # un clic a esta distancia de un dardo detectado lo reemplaza
 miss_fill_confidence = 0.5     # confianza de un fallo puesto al retirar
 removed_max_changed_frac = 0.3 # región de un dardo conocido que volvió a verse como antes = retirado
+
+[fusion]
+# Dos cámaras de la diana (plan del día 3). agree_mm y method se fijan midiendo (Tarea 8).
+method = "mean_agree"              # cam1 | best | mean | mean_agree | cross | cross_checked (elegido el 2026-12-15)
+pair_wait_s = 0.6                  # espera máxima a que la cámara 2 se aquiete tras un dardo
+min_camera_separation_deg = 40.0   # ángulo real entre los lados de las cámaras (0-180); menos: mismo lado (aviso)
+min_cross_deg = 25.0               # ángulo mínimo entre las dos líneas del dardo para usar su cruce
+max_cross_shift_mm = 100.0         # cross_checked: el cruce no puede quedar más lejos que esto de cada punta
+mean_max_spread_mm = 12.0          # mean_agree: promedia si las puntas están a esto o menos; si no, cámara 1
+agree_mm = 25.0                    # puntas de las dos cámaras más separadas que esto: dardo naranja (con 5 mm casi todos salían naranjas)
+uncertainty_mm = 2.0               # radio en la diana para la confianza y la alternativa del borde

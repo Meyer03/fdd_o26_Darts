@@ -27,6 +27,8 @@ class ChangeResult:
     elongation: float | None
     quality: float
     component: np.ndarray | None = field(default=None, compare=False, repr=False)  # máscara del dardo (recorte)
+    # Eje del dardo (día 3): (centro en px del cuadro completo, dirección unitaria de la aleta a la punta).
+    axis_px: tuple[tuple[float, float], tuple[float, float]] | None = None
 
 
 def _changes(ref_gray, cur_gray, geom: BoardGeometry, cfg: DetectionConfig):
@@ -82,7 +84,9 @@ def analyze_change(ref_gray: np.ndarray, cur_gray: np.ndarray, geom: BoardGeomet
     tip = locate_tip(labels == biggest)
     quality = float(np.clip((tip.elongation - 1) / (cfg.min_elongation - 1), 0.0, 1.0))
     x0, y0 = geom.roi[:2]
-    return ChangeResult("dart", (tip.u + x0, tip.v + y0), area, frac, tip.elongation, quality, labels == biggest)
+    axis = ((tip.center[0] + x0, tip.center[1] + y0), tip.axis)
+    return ChangeResult("dart", (tip.u + x0, tip.v + y0), area, frac, tip.elongation, quality, labels == biggest,
+                        axis)
 
 
 def matches_before(before_gray: np.ndarray, cur_gray: np.ndarray, region: np.ndarray, geom: BoardGeometry,

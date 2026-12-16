@@ -24,3 +24,15 @@ def test_set_expected_tip_keeps_other_fields(tmp_path):
     set_expected_tip(d, (10.25, 20.5))
     out = json.loads((d / "case.json").read_text())
     assert out == {**meta, "expected_tip_px": [10.25, 20.5]}
+
+
+def test_label_tips_pairs_lists_both_cameras(tmp_path):
+    from dartscore.label_tips import cases_to_label
+    from dartscore.fixtures import CaptureWriter
+    from test_evaluate_pair import make_pair
+    root = tmp_path / "pairs"
+    cw = CaptureWriter(root, "sess")
+    make_pair(root, label=False, cw=cw)
+    make_pair(root, tip=(380.0, 300.0), label=False, cw=cw)
+    got = [p.relative_to(root).as_posix() for p, _ in cases_to_label(root, redo=False, pairs=True)]
+    assert got == ["0001/cam1", "0001/cam2", "0002/cam1", "0002/cam2"]

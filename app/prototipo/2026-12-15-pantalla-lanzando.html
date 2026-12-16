@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Prueba de estilo: Lanzando</title>
+<style>
+* { margin:0; box-sizing:border-box; }
+html, body { height:100%; background:#000; overflow:hidden; cursor:none; }
+svg { display:block; width:100vw; height:100vh; }
+.num { font-family:"Baskerville", Georgia, serif; font-weight:600; font-variant-numeric:lining-nums; }
+.label { font-family:"Baskerville", Georgia, serif; font-size:66px; font-style:italic; }
+.chalk { fill:#f3eee2; filter:url(#chalk); }
+.stroke { fill:none; stroke:#f3eee2; stroke-linecap:round; stroke-linejoin:round; filter:url(#chalk); }
+.soft { opacity:.72; }
+</style>
+</head>
+<body>
+<!-- Prueba de estilo, sin conexión con la app. Coordenadas en pixeles de mueble.jpg (2752 × 1536).
+     Teclas: flechas mueven, + y - cambian el tamaño, G muestra la guía de la diana, 0 vuelve al inicio, F pantalla completa. -->
+<svg viewBox="0 0 2752 1536" role="img" aria-label="Ronda 1: 18, 4 y 20. Te quedan 459. Tu cuerpo se movió durante el lanzamiento.">
+  <defs>
+    <filter id="chalk" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="2" seed="4" result="wobble"/>
+      <feDisplacementMap in="SourceGraphic" in2="wobble" scale="5" xChannelSelector="R" yChannelSelector="G" result="drawn"/>
+      <feTurbulence type="fractalNoise" baseFrequency=".16 .3" numOctaves="4" seed="9" result="grain"/>
+      <feColorMatrix in="grain" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 -3 2.55" result="holes"/>
+      <feComposite in="drawn" in2="holes" operator="in" result="dusty"/>
+      <feGaussianBlur in="drawn" stdDeviation="9" result="dust"/>
+      <feComponentTransfer in="dust" result="halo"><feFuncA type="linear" slope=".2"/></feComponentTransfer>
+      <feMerge><feMergeNode in="halo"/><feMergeNode in="dusty"/></feMerge>
+    </filter>
+    <filter id="lamp" x="-5%" y="-60%" width="110%" height="220%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="16" result="glow"/>
+      <feComponentTransfer in="glow" result="soft"><feFuncA type="linear" slope=".45"/></feComponentTransfer>
+      <feMerge><feMergeNode in="soft"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g id="stage">
+    <image href="mueble.jpg" width="2752" height="1536"/>
+    <rect x="893" y="250" width="955" height="1026" fill="#000"/>
+
+    <g id="arm" transform="translate(473 558) scale(2.08) translate(-972 -280)"></g>
+    <path class="stroke soft" stroke-width="4" d="M262 868C390 862 560 872 688 866"/>
+    <text class="chalk num" x="494" y="1066" font-size="222" text-anchor="middle">177°</text>
+    <text class="chalk label soft" x="473" y="1180" text-anchor="middle">extensión del brazo</text>
+
+    <g class="num" font-size="172" text-anchor="middle">
+      <text class="chalk" x="2280" y="446">18</text>
+      <text class="chalk" x="2280" y="622">4</text>
+      <text class="chalk" x="2280" y="798">20</text>
+    </g>
+    <path class="stroke soft" stroke-width="4" d="M2069 868C2190 873 2370 861 2495 867"/>
+    <text class="chalk num" x="2280" y="1066" font-size="262" text-anchor="middle">459</text>
+    <text class="chalk label soft" x="2280" y="1180" text-anchor="middle">te quedan</text>
+
+    <text class="num" x="1376" y="108" font-size="72" text-anchor="middle" fill="#d79a52" filter="url(#lamp)">Ronda 1</text>
+    <text class="num" x="1376" y="1483" font-size="92" text-anchor="middle" fill="#ffd9a0" filter="url(#lamp)">Tu cuerpo se movió durante el lanzamiento</text>
+
+    <!-- 947 px de hueco = 60 cm: la diana mide 45 cm y la detección vigila hasta 28 cm del centro. -->
+    <g id="guide" visibility="hidden" fill="none" stroke="#fff" stroke-width="4">
+      <circle cx="1371" cy="763" r="355"/><circle cx="1371" cy="763" r="442" stroke="#777" stroke-dasharray="14 14"/>
+      <path d="M1341 763H1401M1371 733V793"/>
+    </g>
+  </g>
+</svg>
+<script>
+"use strict";
+// Codo y muñeca reales del tercer tiro del 15 de diciembre, un cuadro tras otro; el sexto es la suelta.
+const SHOULDER = [868, 297], RELEASE = 5;
+const POSES = [[[955,320],[911,258]], [[965,315],[920,254]], [[967,309],[932,245]], [[969,304],[957,236]], [[970,300],[984,230]],
+  [[969,297],[1011,230]], [[972,292],[1048,231]], [[977,294],[1076,252]], [[974,300],[1079,277]], [[968,312],[1070,304]]];
+const limb = ([ax, ay], [bx, by], ra, rb) => {          // contorno de un brazo: ancho ra en un extremo y rb en el otro
+  const d = Math.hypot(bx - ax, by - ay), nx = (ay - by) / d, ny = (bx - ax) / d;
+  return `M${ax + nx * ra} ${ay + ny * ra}L${bx + nx * rb} ${by + ny * rb}A${rb} ${rb} 0 0 0 ${bx - nx * rb} ${by - ny * rb}L${ax - nx * ra} ${ay - ny * ra}A${ra} ${ra} 0 0 0 ${ax + nx * ra} ${ay + ny * ra}Z`;
+};
+const NS = "http://www.w3.org/2000/svg";
+const order = [...POSES.keys()].filter(i => i !== RELEASE).concat(RELEASE);
+for (const i of order) {
+  const [elbow, wrist] = POSES[i], last = i === RELEASE, path = document.createElementNS(NS, "path");
+  path.setAttribute("d", limb(elbow, wrist, 9, 6) + (last ? limb(SHOULDER, elbow, 13, 9.5) : ""));
+  path.setAttribute("class", "stroke");
+  path.setAttribute("stroke-width", last ? 3.4 : 1.5);
+  path.setAttribute("opacity", last ? 1 : .22 + .05 * i);
+  if (last) { path.style.fill = "#f3eee2"; path.style.fillOpacity = .3; }
+  document.getElementById("arm").append(path);
+}
+
+const START = { x: 0, y: 0, k: 1 }, KEY = "prueba-estilo";
+const stage = document.getElementById("stage"), guide = document.getElementById("guide");
+let at = { ...START };
+try { at = { ...START, ...JSON.parse(localStorage.getItem(KEY)) }; } catch { /* sin ajuste guardado */ }
+function place() {
+  stage.setAttribute("transform", `translate(${1371 + at.x} ${763 + at.y}) scale(${at.k}) translate(-1371 -763)`);
+  try { localStorage.setItem(KEY, JSON.stringify(at)); } catch { /* no se guarda */ }
+}
+addEventListener("keydown", e => {
+  const step = e.shiftKey ? 40 : 6;
+  if (e.key === "ArrowLeft") at.x -= step;
+  else if (e.key === "ArrowRight") at.x += step;
+  else if (e.key === "ArrowUp") at.y -= step;
+  else if (e.key === "ArrowDown") at.y += step;
+  else if (e.key === "+" || e.key === "=") at.k *= 1.01;
+  else if (e.key === "-") at.k /= 1.01;
+  else if (e.key === "0") at = { ...START };
+  else if (e.key.toLowerCase() === "g") guide.setAttribute("visibility", guide.getAttribute("visibility") === "hidden" ? "visible" : "hidden");
+  else if (e.key.toLowerCase() === "f") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  else return;
+  e.preventDefault();
+  place();
+});
+place();
+</script>
+</body>
+</html>

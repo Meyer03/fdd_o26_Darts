@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Dardos</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14100d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Dardos">
+<style>
+:root { --bg:#14100d; --card:rgba(255,236,208,.055); --line:rgba(243,226,198,.24); --text:#f3eee2; --soft:#b9ad9b; --go:#e9a544; --go-text:#241302;
+  --warn:#ffcf7d; --serif:"Baskerville", "Libre Baskerville", Georgia, serif; }
+* { box-sizing:border-box; margin:0; }
+html { background:var(--bg) url(madera.jpg) center top / 1500px; background-attachment:fixed; -webkit-text-size-adjust:100%; }
+body { color:var(--text); font:17px/1.45 "Avenir Next", -apple-system, system-ui, sans-serif; touch-action:manipulation; min-height:100dvh;
+  background:radial-gradient(90% 60% at 50% 0, rgba(255,171,77,.2), transparent 70%);
+  padding:calc(22px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left)); }
+main { max-width:620px; margin:0 auto; display:flex; flex-direction:column; gap:15px; padding:26px 26px 28px; border-radius:5px;
+  background:radial-gradient(120% 46% at 50% 0, rgba(255,186,104,.17), transparent 75%), #201d1b;
+  box-shadow:0 0 0 2px #0b0806, 0 0 0 13px #3a2516, 0 0 0 14px #6d4524, 0 0 0 16px #0b0806, inset 0 8px 28px rgba(0,0,0,.65), 0 26px 60px rgba(0,0,0,.75); }
+h1, h2, .big, .advice, .num { font-family:var(--serif); font-variant-numeric:lining-nums; }
+h1 { font-size:35px; line-height:1.12; font-weight:600; text-wrap:balance; }
+h2 { font-size:22px; font-weight:600; }
+p.soft, .soft { color:var(--soft); }
+.big { font-size:64px; font-weight:600; line-height:1; }
+.btn { display:flex; align-items:center; justify-content:center; width:100%; min-height:54px; padding:10px 16px; border:1px solid var(--line);
+  border-radius:7px; background:var(--card); color:var(--text); font-family:inherit; font-size:18px; font-weight:600; line-height:1.2; text-align:center; cursor:pointer; position:relative; }
+.btn:hover { border-color:rgba(243,226,198,.5); }
+.btn:active { transform:translateY(1px); }
+.btn:focus-visible, .btn:focus-within { outline:3px solid var(--warn); outline-offset:2px; }
+.btn.go { background:linear-gradient(#f2b65c, #d98f2f); border-color:#f6c679; color:var(--go-text); box-shadow:0 2px 18px rgba(233,165,68,.28); }
+.btn.record { min-height:104px; font-family:var(--serif); font-size:30px; }
+.btn.plain { border-color:transparent; background:none; color:var(--soft); min-height:44px; font-size:16px; }
+.btn .state { font-size:15px; font-weight:400; opacity:.75; }
+.btn:has(.state) { flex-direction:column; gap:2px; }
+.btn[aria-pressed=true] { background:#f3eee2; color:#201d1b; }
+.btn[disabled] { opacity:.45; cursor:default; }
+.btn input { position:absolute; inset:0; opacity:0; width:100%; height:100%; cursor:pointer; }
+.row { display:flex; gap:10px; }
+.row > * { flex:1; min-width:0; }
+.notice { border:1px solid var(--warn); border-radius:7px; padding:12px 14px; color:var(--warn); background:rgba(20,16,13,.85); }
+#offline { max-width:620px; margin:0 auto 22px; }
+.card { background:var(--card); border:1px solid rgba(243,226,198,.1); border-radius:7px; padding:14px 16px; }
+.advice { font-size:24px; font-weight:600; line-height:1.22; color:#ffd9a0; }
+dl { display:grid; grid-template-columns:1fr auto; gap:8px 14px; }
+dd { text-align:right; font-weight:600; font-variant-numeric:tabular-nums; }
+.bar { height:10px; border-radius:5px; background:rgba(243,226,198,.16); overflow:hidden; }
+.bar > i { display:block; height:100%; width:0; background:var(--go); }
+.stage { position:relative; width:100%; margin:0 auto; border-radius:5px; overflow:hidden; background:#000; aspect-ratio:16/9; }
+.stage video, .stage canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+.stage canvas { pointer-events:none; }
+.shot { width:100%; aspect-ratio:16/9; border-radius:5px; background:#000; object-fit:contain; display:block; }
+a.btn { text-decoration:none; }
+ol { padding-left:22px; display:grid; gap:6px; }
+.steps { display:flex; gap:6px; }
+.steps button { flex:1; border:0; border-bottom:3px solid var(--line); background:none; color:var(--soft); font-family:inherit; font-size:15px; font-weight:600; line-height:1.2; padding:6px 2px 9px; cursor:pointer; }
+.steps button[aria-current] { color:var(--text); border-color:var(--go); }
+.steps button:focus-visible { outline:3px solid var(--warn); }
+.steps .ok::after { content:" ✓"; color:var(--go); }
+.ready { display:grid; gap:9px; }
+.ready div { display:flex; justify-content:space-between; gap:14px; }
+.ready b { font-weight:600; text-align:right; }
+.ready .no { color:var(--warn); }
+.pad { display:grid; grid-template-columns:repeat(3, 64px); gap:8px; justify-content:center; }
+.pad .btn { min-height:56px; padding:0; font-size:22px; }
+.pad .btn:nth-child(1) { grid-column:2; } .pad .btn:nth-child(2) { grid-column:1; }
+.dartboard { width:100%; max-height:72vh; display:block; margin:0 auto; }
+.dartboard text { font-family:var(--serif); font-weight:600; text-anchor:middle; dominant-baseline:central; pointer-events:none; }
+.dartboard .mark { pointer-events:none; }
+.dartboard.on { cursor:crosshair; }
+.dartboard.on .bed:hover { filter:brightness(1.7); }
+.chips .btn { flex-direction:column; min-height:92px; gap:3px; }
+.chips .num { font-size:34px; line-height:1; }
+.chips .hit { color:#ffc869; }
+.btn[aria-pressed=true] .hit { color:inherit; }
+#replay { width:100%; aspect-ratio:.86; max-height:38vh; object-fit:contain; border-radius:5px; background:#15110f; display:block; }
+.side { display:flex; flex-direction:column; gap:13px; min-width:0; }
+@media (min-width:860px) {
+  main.playing, main.liveSummary { max-width:1120px; display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:16px 30px; align-items:start; }
+}
+@media (max-width:520px) { main { padding:20px 16px; } h1 { font-size:29px; } }
+@media (orientation:landscape) and (max-height:500px) {
+  main { max-width:none; }
+  main.result { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); align-items:start; }
+  .btn.record { min-height:72px; }
+}
+</style>
+</head>
+<body>
+<p id="offline" class="notice" role="status" hidden style="margin-bottom:14px">Sin conexión con la Mac. Revisa que la app esté abierta y que estén en la misma red.</p>
+<main id="app" aria-live="polite"></main>
+<script>
+"use strict";
+const THROWS = 3;
+const REPLY_MS = 5000;     // sin respuesta en este tiempo, se considera que no hay conexión
+const LIVE_MS = 400;       // cada cuánto se pregunta el estado en vivo; si no, cada segundo
+const SLOW_FPS = 15;       // con menos no alcanza a ver el lanzamiento
+const STALL_MS = 20000;    // envío sin avanzar en este tiempo: se corta y se puede reintentar
+const TARGET = { T20: "T20", BULL: "Bull", D20: "D20", D16: "D16", D8: "D8" };
+const METRICS = [
+  ["elbow_min_angle_deg", "Codo doblado", v => `${Math.round(v)}°`, v => `± ${v.toFixed(1)}°`],
+  ["follow_through_angle_deg", "Extensión final", v => `${Math.round(v)}°`, v => `± ${v.toFixed(1)}°`],
+  ["elbow_drift", "Movimiento del codo", v => `${Math.round(v * 100)} % del brazo`, v => `± ${(v * 100).toFixed(1)} %`],
+  ["throw_duration_ms", "Duración", v => `${Math.round(v)} ms`, v => `± ${Math.round(v)} ms`],
+];
+const $app = document.getElementById("app");
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+let state = null;          // lo último que dijo la Mac
+let upload = null;         // {id, kind, file, progress, problem, needsMode, request}
+let clip = null;           // {id, url}: el video de la última ronda, solo en este teléfono
+let view = null;           // "home" | "clips" | "settings" | "confirm" | "leave" | "restart" | "empty" | "finish" | "closed" | null (lo que toque)
+let step = null;           // en vivo: "arm" | "board" | "projector" | "play"
+let fixing = null;         // el dardo que se corrige: su id, o "new" para agregar uno
+let held = null;           // la ronda de ese dardo: no se va de la pantalla mientras se corrige
+let wanted = null;         // modo que espera confirmación porque hay una rutina a medias
+let chosen = 0;            // tiro elegido en el resultado
+let nextFor = null;        // ronda de tiro libre que ya se dejó atrás
+let picks = null;          // cámaras elegidas para la diana: [cámara 1, cámara 2 o null]
+let notice = "";
+let drawn = "";            // qué pantalla está dibujada, para no rehacerla en cada consulta
+let stopVideo = () => {};
+let aimed = null;          // posición del proyector que se está mandando
+
+// --- la Mac ---
+
+// Si la red se traba, `fetch` puede tardar minutos en fallar y la pantalla quedaría muerta.
+async function ask(path, options) {
+  const control = new AbortController(), timer = setTimeout(() => control.abort(), REPLY_MS);
+  try {
+    const r = await fetch(path, { ...options, cache: "no-store", signal: control.signal });
+    return { ok: r.ok, status: r.status, data: await r.json() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function refresh() {
+  try {
+    const r = await ask("api/state");
+    if (!r.ok) throw new Error(r.status);
+    const fresh = r.data;
+    if (state && fresh.version !== state.version && !upload) return location.reload();
+    if (fresh.round?.round_id !== state?.round?.round_id) chosen = 0;
+    state = fresh;
+    document.getElementById("offline").hidden = true;
+  } catch {
+    document.getElementById("offline").hidden = view === "closed";
+  }
+  render();
+}
+
+async function post(path, data) {
+  notice = "";
+  try {
+    const r = await ask(path, { method: "POST", body: JSON.stringify(data) });
+    if (!r.ok) notice = r.data.message;
+    return r.ok;
+  } catch {
+    notice = "No pude avisarle a la Mac. Intenta de nuevo.";
+    return false;
+  } finally {
+    await refresh();
+  }
+}
+
+// crypto.randomUUID no existe sin HTTPS; getRandomValues sí.
+const newId = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, "0")).join("");
+
+function choose(file, kind) {
+  notice = "";
+  upload = { id: newId(), kind, file, progress: 0, problem: "" };
+  if (kind === "round") {
+    if (clip) URL.revokeObjectURL(clip.url);
+    clip = { id: upload.id, url: URL.createObjectURL(file) };
+    view = null;
+  }
+  send();
+}
+
+function send() {
+  const job = upload, x = new XMLHttpRequest();
+  let stall;
+  const alive = () => { clearTimeout(stall); stall = setTimeout(() => x.abort(), STALL_MS); };
+  const fail = text => { clearTimeout(stall); job.problem = text; render(); };
+  Object.assign(job, { progress: 0, problem: "", needsMode: false, request: x });
+  render();
+  x.open("POST", `api/clip?id=${job.id}&kind=${job.kind}`);
+  x.upload.onprogress = e => { alive(); if (e.lengthComputable) { job.progress = e.loaded / e.total; render(); } };
+  x.onerror = x.onabort = () => fail("Se cortó el envío.");
+  x.onload = async () => {
+    clearTimeout(stall);
+    if (x.status === 202) {
+      await refresh();
+      upload = null;
+      render();
+    } else if (x.status === 400 && job.kind === "round") { // la Mac se reinició y olvidó la sesión
+      job.needsMode = true;
+      fail("La Mac se reinició");
+    } else if (x.status === 409) {
+      fail("Hay un análisis en curso.");
+    } else if (x.status === 413) {
+      upload = null;
+      notice = "El clip es demasiado grande. Graba una ronda a la vez.";
+      render();
+    } else {
+      fail(x.status === 507 ? "La Mac no pudo guardar el video. Revisa que tenga espacio." : "La Mac no pudo recibir el video.");
+    }
+  };
+  alive();
+  x.send(job.file);
+}
+
+// --- pantallas ---
+
+const STEPS = { arm: "Tu brazo", board: "La diana", projector: "Proyector", play: "Jugar" };
+const MODES = { routine: "Rutina", free: "Tiro libre", 501: "501" };
+const sector = s => s === "0" ? "Fuera" : s === "50" ? "Bull" : s.replace(/^S/, "");
+const order = (action, data = {}) => post("api/live", { do: action, ...data });
+
+// Lo que cambia muchas veces por segundo se escribe aparte, para no rehacer la pantalla.
+function liveStatus() {
+  const { camera, scoring, phase } = state.live, parts = [];
+  if (camera.status === "opening") parts.push("Abriendo la cámara…");
+  else if (camera.status === "lost") parts.push("No tengo imagen de la cámara. Sigo intentando.");
+  else if (camera.fps != null && camera.fps < SLOW_FPS) parts.push(`Esta cámara solo da ${Math.round(camera.fps)} imágenes por segundo; así no sirve. Elige otra.`);
+  else parts.push(camera.arm_seen ? "Veo tu brazo." : "No veo tu brazo completo.");
+  if (phase === "playing" && state.live.game.by_darts && !scoring) parts.push("El puntaje se cerró: los dardos se agregan a mano o ábrelo en Preparar cámaras.");
+  return parts.join(" ");
+}
+
+const picker = (label, kind, cls, live) =>
+  `<label class="btn ${cls}">${label}<input type="file" accept="video/*" ${live ? 'capture="environment"' : ""} data-kind="${kind}"></label>`;
+const button = (label, action, cls = "", extra = "") =>
+  `<button type="button" class="btn ${cls}" data-action="${action}" ${extra}>${label}</button>`;
+const noticeHtml = text => text ? `<p class="notice">${esc(text)}</p>` : "";
+const place = (n, total, target) => [total ? `Ronda ${n} de ${total}` : `Ronda ${n}`, TARGET[target]].filter(Boolean).join(" · ");
+const failed = kind => state.job?.status === "failed" && state.job.kind === kind ? state.job.message : "";
+
+const ASKING = ["leave", "restart", "empty", "finish"];   // preguntas sobre el modo en vivo
+const shownGame = () => fixing ? held : state.live.game;
+
+function screenName() {
+  if (!state) return "loading";
+  if (upload) return upload.problem ? "retry" : "sending";
+  if (["queued", "analyzing"].includes(state.job?.status)) return "analyzing";
+  if (state.live) return liveScreen(state.live);
+  if (ASKING.includes(view)) view = null;   // el modo en vivo se apagó desde otra pantalla
+  if (view) return view;
+  const t = state.training;
+  if (!t.mode) return "home";
+  if (t.finished) return "summary";
+  if (state.round && (t.mode === "free" ? nextFor !== state.round.round_id : t.pending_round_id)) return "result";
+  return "round";
+}
+
+function liveScreen({ phase, game, board }) {
+  if (ASKING.includes(view)) return view;
+  if (phase === "playing") return game.finished && !fixing ? "liveSummary" : "playing";
+  if (phase === "measuring") return "measuring";
+  return step ??= board.status === "open" || game ? "play" : "arm";     // al recargar la página, donde iba
+}
+const calibrated = board => board.status === "open" && board.calibration.every(c => c === "ready");
+const withDarts = () => ["open", "elsewhere"].includes(state.live.board.status) || state.live.scoring;
+
+function stepsHtml() {
+  const { camera, board } = state.live, done = { arm: camera.status === "ok", board: calibrated(board) || board.status === "elsewhere" };
+  return `<nav class="steps" aria-label="Pasos">${Object.entries(STEPS).map(([id, name], i) =>
+    `<button type="button" data-action="step" data-id="${id}" class="${done[id] ? "ok" : ""}" ${id === step ? 'aria-current="step"' : ""}>${i + 1}. ${name}</button>`).join("")}</nav>`;
+}
+
+// --- la diana dibujada, en milímetros ---
+
+const ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
+const point = (mm, degrees) => { const a = degrees * Math.PI / 180; return `${(mm * Math.sin(a)).toFixed(2)} ${(-mm * Math.cos(a)).toFixed(2)}`; };
+const bed = (r0, r1, a, color) =>
+  `<path class="bed" fill="${color}" d="M${point(r0, a - 9)}L${point(r1, a - 9)}A${r1} ${r1} 0 0 1 ${point(r1, a + 9)}L${point(r0, a + 9)}A${r0} ${r0} 0 0 0 ${point(r0, a - 9)}Z"/>`;
+function boardHtml({ target = null, darts = [], heat = null, on = false }) {
+  const wanted = name => target === name ? "#ffc869" : null;
+  const beds = ORDER.map((n, i) => {
+    const a = i * 18, single = i % 2 ? "#cdb993" : "#1a1715", thin = i % 2 ? "#37604a" : "#8d3527";
+    return bed(15.9, 99, a, single) + bed(107, 162, a, single) + bed(99, 107, a, wanted(`T${n}`) ?? thin) + bed(162, 170, a, wanted(`D${n}`) ?? thin)
+      + `<text x="${point(185, a).replace(" ", '" y="')}" font-size="18" fill="#f3eee2">${n}</text>`;
+  }).join("");
+  const spots = (heat ?? []).map(([x, y]) => `<circle class="mark" cx="${x}" cy="${-y}" r="30" fill="url(#ember)"/>`).join("");
+  const marks = darts.map((d, i) => d?.x == null ? "" : `<g class="mark"><circle cx="${d.x}" cy="${-d.y}" r="${d.id === fixing ? 11 : 8}" fill="${d.id === fixing ? "#fff" : "#ffc869"}" stroke="#000" stroke-width="2"/>
+    <text x="${d.x}" y="${-d.y}" font-size="11" fill="#1a1715">${i + 1}</text></g>`).join("");
+  return `<svg id="board" class="dartboard ${on ? "on" : ""}" viewBox="-200 -200 400 400" role="img" aria-label="Diana">
+    <defs><radialGradient id="ember"><stop offset="0" stop-color="#ffd27a" stop-opacity=".95"/><stop offset=".35" stop-color="#ff7a24" stop-opacity=".7"/><stop offset="1" stop-color="#a82408" stop-opacity="0"/></radialGradient></defs>
+    <circle r="199" fill="#0d0b0a"/><g ${heat ? 'opacity=".42"' : ""} stroke="#6f665a" stroke-width=".7">${beds}
+    <circle class="bed" r="15.9" fill="${wanted("BULL") ?? "#37604a"}"/><circle class="bed" r="6.35" fill="${target === "BULL" ? "#f08b2c" : "#8d3527"}"/></g>${spots}${marks}</svg>`;
+}
+
+const BOARD_STATE = { off: "Cerrado", open: "Abierto", closing: "Cerrándose…", elsewhere: "Abierto en otra ventana" };
+const CALIBRATION = {
+  ready: "calibrada ✓",
+  missing: "falta calibrarla",
+  unknown: "calíbrala otra vez: los puntos guardados pueden ser de otra cámara",
+};
+const boardCameras = () => state.live.cameras.filter(c => c.id !== state.live.camera.id);   // la del brazo no
+
+// Lo elegido, sin las que ya no están; al entrar, las de la última vez.
+function boardPicks() {
+  const ids = boardCameras().map(c => c.id);
+  picks = (picks ?? state.live.board.cameras).map(id => ids.includes(id) ? id : null);
+  if (!picks[0]) picks = [ids.find(id => id !== picks[1]) ?? null, picks[1] ?? null];
+  return picks;
+}
+
+const hitsRow = round => `<div class="row">${[0, 1, 2, 3].map(n => button(n, "live-hits", "go", `data-n="${n}" data-id="${round}"`)).join("")}</div>`;
+
+const SCREENS = {
+  loading: () => `<p class="soft">Buscando la Mac…</p>`,
+
+  closed: () => `<h1>La app se cerró</h1><p class="soft">Ya puedes cerrar esta ventana. Para volver, abre otra vez <b>Abrir Dardos</b>.</p>`,
+
+  home: () => `<h1>Tu práctica de dardos</h1>
+    ${noticeHtml(notice)}
+    ${button("Preparar cámaras", "live", "go record")}
+    <p class="soft">Paso a paso: tu brazo, la diana y el proyector. Después, a jugar.</p>
+    ${button("Con grabaciones", "clips")}
+    <p class="soft">Grabas la ronda con el iPhone y la Mac la analiza al final.</p>
+    ${button("Cerrar la app", "quit", "plain")}`,
+
+  arm: () => {
+    const { camera, cameras, message } = state.live;
+    return `${stepsHtml()}<h1>La cámara de tu brazo</h1>
+      ${noticeHtml(notice)}${message ? `<p class="card">${esc(message)}</p>` : ""}
+      <img id="shot" class="shot" alt="Lo que ve la cámara">
+      <p id="status" class="soft"></p>
+      <p id="blocked" class="notice" hidden>Si la Mac pide permiso para usar la cámara, acéptalo. Si ya lo negaste, actívalo en Ajustes del Sistema → Privacidad y seguridad → Cámara y abre la app otra vez.</p>
+      <p class="soft">De lado y en horizontal; que se vea de la cabeza a la cadera, sin una lámpara encendida detrás.</p>
+      ${button("Siguiente: la diana", "step", "go", 'data-id="board"')}
+      <h2>¿Es otra cámara?</h2>
+      ${cameras.map(c => button(esc(c.name), "camera", "", `data-id="${esc(c.id)}" aria-pressed="${c.id === camera.id}"`)).join("")}
+      ${cameras.some(c => c.kind === "iphone") || state.live.board.cameras.length ? "" : `<p class="notice">No aparece tu iPhone. Bloquéalo, déjalo quieto cerca de la Mac, con Wi-Fi y Bluetooth encendidos y la misma cuenta de Apple. Si sigue sin aparecer, reinicia la Mac.</p>`}
+      <h2>Tu brazo quieto</h2>
+      <p class="soft">${state.floor_ready ? "Ya está medido; repítelo si cambias esta cámara de lugar." : "Para recibir consejos, mídelo una vez. Son 30 segundos con el brazo levantado, como al apuntar."}</p>
+      ${button(state.floor_ready ? "Medirlo otra vez" : "Medir mi brazo quieto", "measure")}
+      ${button("Salir", "leave", "plain")}`;
+  },
+
+  board: () => {
+    const { board, cameras } = state.live, done = calibrated(board) && !board.calibrating;
+    const name = id => esc(cameras.find(c => c.id === id)?.name ?? "Cámara desconectada");
+    const head = `${stepsHtml()}<h1>Las cámaras de la diana</h1>${noticeHtml(notice)}${noticeHtml(board.message)}`;
+    const next = (label, cls = "") => button(label, "step", cls, 'data-id="projector"');
+    if (board.status === "open") return `${head}
+      <div class="card ready">${board.cameras.map((id, n) => `<div><span>Cámara ${n + 1}: ${name(id)}</span><b class="${board.calibration[n] === "ready" ? "" : "no"}">${CALIBRATION[board.calibration[n]]}</b></div>`).join("")}</div>
+      ${done ? `${next("Siguiente: el proyector", "go")}` : `<h2>Haz clic en 4 puntos</h2>
+        <ol><li>Quita los dardos de la diana.</li>
+        <li>Se abrió la ventana <b>scoring - 501</b>. Si no la ves, toca el ícono de Python en el Dock.</li>
+        <li>Haz clic en los 4 cruces que te va pidiendo, en el borde de afuera del aro de dobles.${board.cameras.length > 1 ? " Al terminar con una cámara sigue la otra, sola." : ""}</li></ol>
+        <p class="soft">Esta página avanza cuando termines.</p>`}
+      ${button(done ? "Calibrar otra vez" : "No me pide los puntos", "calibrate")}
+      ${done ? `<p class="soft">Hazlo otra vez solo si mueves una de estas cámaras.</p>` : calibrated(board) ? button("Dejar la calibración que ya tenía", "calibrate-cancel", "plain") : next("Seguir sin calibrar", "plain")}
+      ${button("Cambiar de cámaras", "board-close", "plain")}`;
+    if (board.status === "closing") return `${head}<p>Cerrando el puntaje…</p>`;
+    if (board.status === "elsewhere") return `${head}<p>El puntaje ya está abierto en otra ventana de la Mac y la app lo está leyendo. Para elegir las cámaras aquí, ciérralo: en su ventana pulsa Esc dos veces.</p>${next("Siguiente: el proyector", "go")}`;
+    const [one, two] = boardPicks(), list = boardCameras();
+    const options = (slot, value, other) => list.filter(c => c.id !== other)
+      .map(c => button(esc(c.name), "board-pick", "", `data-n="${slot}" data-id="${esc(c.id)}" aria-pressed="${c.id === value}"`)).join("");
+    return `${head}
+      <p class="soft">Miran la diana para saber dónde cae cada dardo. Tu brazo lo ve: ${name(state.live.camera.id)}.</p>
+      ${list.length ? `${button("Abrir y calibrar", "board-open", "go")}
+      <h2>Cámara 1</h2>${options(0, one, null)}
+      <h2>Cámara 2</h2>${options(1, two, one)}${button("Ninguna, solo una cámara", "board-pick", "", `data-n="1" aria-pressed="${!two}"`)}` : `<p class="notice">No hay otra cámara conectada. Conecta una y aparecerá aquí sola.</p>`}
+      ${next("Seguir sin cámara de la diana", "plain")}`;
+  },
+
+  projector: () => `${stepsHtml()}<h1>El proyector</h1>${noticeHtml(notice)}
+    ${button("Abrir la ventana del proyector", "open-projector", "go")}
+    <ol><li>Arrastra esa ventana a la pantalla del proyector y dale doble clic para que la llene.</li>
+      <li>Mueve la imagen hasta que el <b>círculo blanco</b> quede en la orilla de tu diana.</li></ol>
+    <div class="pad">${button("↑", "aim", "", 'data-id="up" aria-label="Subir"')}${button("←", "aim", "", 'data-id="left" aria-label="Izquierda"')}${button("↓", "aim", "", 'data-id="down" aria-label="Bajar"')}${button("→", "aim", "", 'data-id="right" aria-label="Derecha"')}</div>
+    <div class="row">${button("Más chica", "aim", "", 'data-id="smaller"')}${button("Más grande", "aim", "", 'data-id="bigger"')}${button("Al inicio", "aim", "", 'data-id="reset"')}</div>
+    <p class="soft">También sirven las flechas del teclado; con Shift avanza más. Se guarda solo: mientras no muevas el proyector, no hay que repetirlo. El hueco del centro se queda en negro durante el juego para que las cámaras vean bien los dardos.</p>
+    ${button("Siguiente: jugar", "step", "go", 'data-id="play"')}`,
+
+  play: () => {
+    const { camera, board, game, message } = state.live, darts = withDarts(), going = game && !game.finished;
+    const row = (name, ok, text) => `<div><span>${name}</span><b class="${ok ? "" : "no"}">${text}</b></div>`;
+    const boardText = calibrated(board) ? "lista ✓" : board.status === "elsewhere" ? "abierta en otra ventana ✓" : darts ? "falta calibrarla" : "sin cámara";
+    return `${stepsHtml()}<h1>¿Qué jugamos?</h1>${noticeHtml(notice)}${message ? `<p class="card">${esc(message)}</p>` : ""}
+      ${going ? button(`Seguir: ${MODES[game.mode]}, ronda ${game.round_number}`, "resume", "go") : ""}
+      ${button(`501<span class="state">De 501 a cero, cierras con doble</span>`, "start-live", going || !darts ? "" : "go", `data-id="501" ${darts ? "" : "disabled"}`)}
+      ${button(`Rutina<span class="state">27 dardos: triple 20, bull y dobles</span>`, "start-live", "", 'data-id="routine"')}
+      ${button(`Tiro libre<span class="state">Lanza hasta que quieras terminar</span>`, "start-live", "", 'data-id="free"')}
+      ${!game && state.training.mode && !state.training.finished ? `<p class="soft">Al empezar se cierra la práctica con grabaciones que dejaste a medias.</p>` : ""}
+      <div class="card ready">${row("Cámara de tu brazo", camera.status === "ok", camera.status === "ok" ? "lista ✓" : "sin imagen")}
+        ${row("Tu brazo quieto", state.floor_ready, state.floor_ready ? "medido ✓" : "sin medir: no habrá consejos")}
+        ${row("Diana", calibrated(board) || board.status === "elsewhere", boardText)}</div>
+      ${darts ? "" : `<p class="soft">Sin cámara de la diana no se puede jugar 501, y en la rutina marcas tus aciertos a mano.</p>`}
+      ${button("Salir", "leave", "plain")}`;
+  },
+
+  measuring: () => {
+    const { stage, seconds_left } = state.live.measuring;
+    return `<h1>${stage === "ready" ? "Levanta el brazo como al apuntar" : "No te muevas"}</h1>
+      <p class="big">${seconds_left} s</p><p id="status" class="soft"></p>${button("Cancelar", "camera", "")}`;
+  },
+
+  playing: () => {
+    const g = shownGame(), projector = button("Abrir la ventana del proyector", "open-projector");
+    const ends = `<div class="row">${button("Preparar cámaras", "prepare")}${button("Terminar", "finish")}</div>${projector}`;
+    if (!g.by_darts) return gesturesHtml(g, ends);
+    const chips = [0, 1, 2].map(i => {
+      const d = g.slots[i]?.dart;
+      if (!d) return button(`<span class="num">${g.can_add && i === g.slots.length ? "+" : "–"}</span><span class="state">${g.can_add && i === g.slots.length ? "agregar" : `dardo ${i + 1}`}</span>`,
+        "fix", "", g.can_add && i === g.slots.length ? `data-id="new" aria-pressed="${fixing === "new"}"` : "disabled");
+      return button(`<span class="num ${d.hit ? "hit" : ""}">${esc(sector(d.sector))}</span><span class="state">${d.unsure ? "no lo vi caer" : `dardo ${i + 1}`}</span>`, "fix", "", `data-id="${esc(d.id)}" aria-pressed="${d.id === fixing}"`);
+    }).join("");
+    const last = g.slots.at(-1), notes = g.slots.map((s, i) => s.note ? `<p><b>Dardo ${i + 1}:</b> ${esc(s.note)}</p>` : "").join("");
+    return `<div class="side">${boardHtml({ target: g.target, darts: g.slots.map(s => s.dart), on: !!fixing })}</div>
+      <div class="side">
+        <h1>${g.mode === "501" ? `501 · Ronda ${g.round_number}` : place(g.round_number, g.rounds_total, g.target)}</h1>
+        ${noticeHtml(notice)}${noticeHtml(state.live.message)}
+        ${g.mode === "501" ? `<p><span class="big">${g.remaining}</span> <span class="soft">${{ bust: "te pasaste: vuelves a lo que tenías", checkout: "¡cerraste!" }[g.outcome] ?? "te quedan"}</span></p>` : ""}
+        <div class="row chips">${chips}</div>
+        ${fixing ? `<p class="card">Toca en la diana dónde ${fixing === "new" ? "cayó el dardo que falta" : "cayó de verdad"}.</p>
+          <div class="row">${button("Cayó fuera", "fix-out")}${fixing === "new" ? "" : button("No era un dardo", "fix-remove")}${button("Cancelar", "fix-cancel")}</div>`
+        : `<p class="soft">¿Uno está mal? Tócalo y corrígelo en la diana.</p>`}
+        ${g.hits == null ? "" : `<p>Aciertos: <b>${g.hits}</b> de ${g.darts_known}</p>`}
+        ${g.extra ? `<p class="notice">Vi otro dardo, pero todavía no noto que sacaste los de esta ronda. Si ya los sacaste, toca Siguiente ronda.</p>` : ""}
+        ${g.advice ? `<div class="card"><p class="advice">${esc(g.advice.observation)}</p>${g.advice.suggestion ? `<p class="soft" style="margin-top:6px">${esc(g.advice.suggestion)}</p>` : ""}</div>` : ""}
+        ${notes ? `<div class="card" style="display:grid;gap:6px">${notes}</div>` : last && !last.ok ? `<p class="soft">No pude evaluar tu brazo en ese tiro: ${esc(last.reason)}.</p>` : ""}
+        ${g.over ? `<p class="soft">Si un dardo está mal, corrígelo. Si todo está bien, toca Terminar.</p>` : `
+        ${button(`Siguiente ronda<span class="state">cuando ya sacaste los dardos</span>`, "next-round", g.extra ? "go" : "", g.slots.length ? "" : "disabled")}
+        <p class="soft">${g.complete ? "Saca tus dardos: la ronda que sigue empieza sola. Este botón es por si no lo noto." : "Lanza cuando quieras."}</p>`}
+        ${g.replays.length ? `<canvas id="replay" width="430" height="500" aria-label="Repetición de tus tiros"></canvas>` : ""}
+        <p id="status" class="soft"></p>
+        ${ends}
+      </div>`;
+  },
+
+  restart: () => `<h1>¿Dejar lo que llevas?</h1>
+    <p class="soft">Vas en la ronda ${state.live.game?.round_number}. Si empiezas de nuevo, se pierde.</p>
+    ${button("Seguir donde iba", "resume", "go")}
+    ${button(`Dejarlo y empezar: ${MODES[wanted]}`, "live-sure")}`,
+
+  empty: () => `<h1>¿Ya sacaste los dardos?</h1>
+    <p class="soft">No vi que los sacaras. Si quedan clavados, al sacarlos puedo contar dardos que no lanzaste.</p>
+    ${button("La diana está vacía: empezar", "empty-sure", "go")}${button("Volver", "stay")}`,
+
+  finish: () => `<h1>¿Terminar aquí?</h1>
+    <p class="soft">Verás el resumen y, en el proyector, el mapa de tus dardos.</p>
+    ${button("Terminar y ver el mapa", "finish-sure", "go")}${button("Seguir jugando", "stay")}`,
+
+  leave: () => `<h1>¿Salir?</h1>
+    <p class="soft">Se apagan las cámaras${state.live.board.status === "open" ? ", se cierra el puntaje" : ""}${state.live.game && !state.live.game.finished ? " y se pierde la práctica que llevas" : ""}.</p>
+    ${button("Quedarme", "stay", "go")}${button("Salir", "live-stop")}`,
+
+  liveSummary: () => {
+    const { mode, summary: s, advice, unmarked, by_darts } = state.live.game, again = mode !== "501" || withDarts();
+    const facts = [["Dardos", s.darts], ["Rondas", s.rounds], mode === "501" ? ["Te quedaron", s.remaining ?? 501] : ["Puntos", s.points], s.top.length && ["Donde más caíste", s.top.join(", ")]].filter(Boolean);
+    return `<div class="side">${boardHtml({ heat: s.heat })}</div><div class="side">
+      <h1>${s.won ? `¡Ganaste con ${s.darts} dardos!` : "Así cayeron tus dardos"}</h1>
+      ${noticeHtml(notice)}
+      ${advice ? `<div class="card"><p class="advice">${esc(advice.observation)}</p>${advice.suggestion ? `<p class="soft" style="margin-top:6px">${esc(advice.suggestion)}</p>` : ""}</div>` : ""}
+      ${s.darts ? `<dl class="card">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` : ""}
+      ${mode === "routine" ? hitsHtml(s) : ""}
+      ${unmarked.map(unmarkedHtml).join("")}
+      ${armHtml(s)}
+      ${button(`Otra vez: ${MODES[mode]}`, "start-live", again ? "go" : "", `data-id="${mode}" ${again ? "" : "disabled"}`)}
+      ${again ? "" : `<p class="soft">Se cerró el puntaje. Para jugar 501, ábrelo en Jugar otra cosa.</p>`}
+      ${by_darts ? button(`Volver a la última ronda<span class="state">para corregir un dardo o seguir jugando</span>`, "reopen") : ""}${button("Jugar otra cosa", "prepare", "", 'data-id="play"')}${button("Salir", "leave", "plain")}
+    </div>`;
+  },
+
+  clips: () => `<h1>Con grabaciones</h1>
+    ${noticeHtml(notice)}
+    ${state.floor_ready ? "" : `<p class="soft">Para recibir consejos, mide primero tu brazo quieto en Ajustes. Se hace una sola vez.</p>`}
+    ${state.training.mode ? button(state.training.finished ? "Ver el resumen" : "Seguir donde iba", "continue", "go") : ""}
+    ${button(state.training.mode === "routine" ? "Empezar otra rutina" : "Empezar rutina", "start-routine", state.training.mode ? "" : "go")}
+    ${button("Tiro libre", "start-free")}
+    ${button("Ajustes", "settings")}
+    ${button("Volver", "home")}
+    <p class="soft">La rutina son 27 tiros: 9 a T20, 9 al bull y 9 a dobles.</p>`,
+
+  confirm: () => `<h1>¿Dejar la rutina a medias?</h1>
+    <p class="soft">Vas en la ronda ${state.training.round_number} de ${state.training.rounds_total}. Si empiezas de nuevo, se pierden los aciertos que llevas.</p>
+    ${button("Seguir donde iba", "continue", "go")}
+    ${button(wanted === "free" ? "Dejarla y hacer tiro libre" : "Empezar otra desde cero", "confirm")}`,
+
+  round: () => {
+    const t = state.training, free = t.mode === "free";
+    const n = free ? t.round_number + 1 : t.round_number;
+    return `<h1>${free ? "Tiro libre" : place(n, t.rounds_total, null)}</h1>
+      <p class="big">${free ? `Ronda ${n}` : TARGET[t.target]}</p>
+      ${noticeHtml(notice || failed("round"))}
+      ${picker("Grabar", "round", "go record", true)}
+      ${picker("Elegir video", "round", "", false)}
+      <p class="soft">iPhone de lado y en horizontal; que se te vea de la cabeza a la cadera. Lanza los 3 dardos en el mismo video y espera un segundo antes de detenerlo.</p>
+      ${button("Salir", "home")}`;
+  },
+
+  sending: () => `<h1>Enviando el video</h1><div class="bar"><i id="bar"></i></div><p class="soft">No bloquees el iPhone hasta que termine.</p>${button("Cancelar", "cancel")}`,
+
+  retry: () => `<h1>${esc(upload.problem)}</h1><p class="soft">Tu video sigue aquí; no tienes que grabarlo otra vez.</p>
+    ${noticeHtml(notice)}
+    ${upload.needsMode ? `<p>La sesión empieza de nuevo. ¿Para qué es este video?</p>
+      ${button("Ronda 1 de una rutina nueva", "resend-routine", "go")}${button("Tiro libre", "resend-free")}` : button("Reintentar", "retry", "go")}
+    ${button("Descartar el video", "discard")}`,
+
+  analyzing: () => `<h1>${state.job.kind === "floor" ? "Midiendo tu brazo quieto" : "Analizando tu ronda"}</h1><div class="bar"><i id="bar"></i></div>`,
+
+  result: () => {
+    const r = state.round, routine = state.training.mode === "routine", t = r.throws[chosen];
+    const found = r.throws.length;
+    const tabs = r.throws.map((_, i) => button(`Tiro ${i + 1}`, "throw", "", `data-n="${i}" aria-pressed="${i === chosen}"`)).join("");
+    const values = t?.ok ? `<dl class="card">${METRICS.map(([k, name, show]) =>
+      `<dt>${name}</dt><dd>${t.metrics[k] == null ? "—" : show(t.metrics[k])}</dd>`).join("")}</dl>` : "";
+    return `<div style="display:grid;gap:14px">
+        <h1>${place(r.number, routine ? state.training.rounds_total : null, r.target)}</h1>
+        ${noticeHtml(notice || failed("round"))}
+        ${found < THROWS ? `<p class="soft">${found ? `Encontré ${found} de ${THROWS}.` : "No encontré tiros en el video. Graba de lado y deja un segundo antes del primero y después del último."}</p>` : ""}
+        ${t ? `<div class="stage" id="stage">${clip?.id === r.round_id ? `<video id="video" src="${clip.url}" muted playsinline></video>` : ""}<canvas id="canvas"></canvas></div><p id="tap" class="soft" hidden>Toca el video para verlo.</p>` : ""}
+        ${found > 1 ? `<div class="row">${tabs}</div>` : ""}
+      </div><div style="display:grid;gap:14px">
+        ${t && !t.ok ? `<p class="card">No pude evaluar este tiro: ${esc(t.reason)}.</p>` : values}
+        <div class="card"><p class="advice">${esc(r.advice.observation)}</p>${r.advice.suggestion ? `<p class="soft" style="margin-top:6px">${esc(r.advice.suggestion)}</p>` : ""}</div>
+        ${routine ? `<h2>¿Cuántos acertaste?</h2><div class="row">${[0, 1, 2, 3].map(n => button(n, "hits", "go", `data-n="${n}"`)).join("")}</div>
+          ${picker("Grabar esta ronda otra vez", "round", "", true)}` : button("Siguiente ronda", "next", "go")}
+        ${button("Salir", "home")}
+      </div>`;
+  },
+
+  summary: () => summaryHtml(state.training.summary, `${button("Nueva rutina", "start-routine", "go")}${button("Salir", "home")}`),
+
+  settings: () => `<h1>Ajustes</h1>
+    <h2>Medir tu brazo quieto</h2>
+    <p class="soft">Sirve para saber cuánto tiembla la medición y no darte consejos por ruido. Está ${state.floor_ready ? "medido; repítelo si cambias el iPhone de lugar" : "pendiente"}.</p>
+    ${noticeHtml(failed("floor"))}
+    ${state.job?.kind === "floor" && state.job.status === "done" ? `<p class="card">Listo, quedó medido.</p>` : ""}
+    <ol><li>Pon el iPhone donde lo usas para grabar tus tiros.</li><li>Levanta el brazo como al apuntar, sin dardo.</li><li>Graba 30 segundos sin moverte.</li></ol>
+    ${picker("Grabar 30 segundos", "floor", "go", true)}
+    ${picker("Elegir video", "floor", "", false)}
+    ${button("Volver", "clips")}`,
+};
+
+const unmarkedHtml = r => `<h2>¿Cuántos acertaste en la ronda ${r.round_number}, ${TARGET[r.target]}?</h2>${hitsRow(r.round_id)}`;
+
+// Sin cámara de la diana: la ronda la marcan los movimientos del brazo.
+function gesturesHtml(g, ends) {
+  const lastThrow = g.slots.findLast(s => s.throw_id);
+  const rows = [0, 1, 2].map(i => {
+    const s = g.slots[i];
+    return `<div><span>Tiro ${i + 1}</span><b class="${!s || s.ok ? "" : "no"}">${!s ? "—" : s.ok ? "visto ✓" : esc(s.reason)}</b></div>`;
+  }).join("");
+  return `<div class="side"><h1>${place(g.round_number, g.rounds_total, g.target)}</h1>
+      ${noticeHtml(notice)}
+      <div class="card ready">${rows}</div>
+      ${g.advice ? `<div class="card"><p class="advice">${esc(g.advice.observation)}</p></div>` : ""}
+      ${g.unmarked.map(unmarkedHtml).join("")}
+      <p id="status" class="soft"></p>
+      <p class="soft">La siguiente ronda empieza sola con tu próximo lanzamiento.</p></div>
+    <div class="side">${g.replays.length ? `<canvas id="replay" width="430" height="500" aria-label="Repetición de tus tiros"></canvas>` : ""}
+      ${lastThrow ? button("Ese último no fue un tiro", "drop", "", `data-id="${esc(lastThrow.throw_id)}"`) : ""}${ends}</div>`;
+}
+
+const hitsHtml = s => `<div class="card" style="display:grid;gap:14px">${s.hits.map(h => `<div><div class="row"><b>${h.label}</b><span style="text-align:right">${h.darts ? `${h.hits} de ${h.darts}` : "sin marcar"}</span></div>
+  <div class="bar" style="margin-top:6px"><i style="width:${h.darts ? 100 * h.hits / h.darts : 0}%"></i></div></div>`).join("")}</div>`;
+
+const armHtml = s => `<h2>Tu brazo en la sesión</h2>
+  <dl class="card">${METRICS.map(([k, name, show, vary]) => s.metrics[k]
+    ? `<dt>${name}</dt><dd>${show(s.metrics[k].median)} <span class="soft">${vary(s.metrics[k].spread)}</span></dd>` : "").join("") || "<dt>No hubo tiros evaluados</dt><dd></dd>"}</dl>
+  <p class="soft">El segundo número es cuánto varió de un tiro a otro.</p>`;
+
+const summaryHtml = (s, buttons) => `<h1>Rutina terminada</h1>${hitsHtml(s)}${armHtml(s)}${noticeHtml(notice)}${buttons}`;
+
+function render() {
+  const fresh = state?.live?.game;
+  if (fixing && !fresh) fixing = null;
+  if (fixing && (held.round_id == null || held.round_id === fresh.round_id)) held = fresh;
+  const name = screenName(), game = state?.live && shownGame();
+  if (fixing && (name !== "playing" || (fixing === "new" ? !game.can_add : !game.slots.some(s => s.dart?.id === fixing)))) fixing = null;
+  // Todo lo que cambia el contenido de la pantalla, salvo el avance de las barras.
+  const key = JSON.stringify([name, notice, chosen, picks, fixing, fixing && held, upload?.id, upload?.problem, wanted, state?.job?.status, state?.job?.kind, state?.job?.message,
+    state?.round?.round_id, state?.training, state?.floor_ready, state?.live && { ...state.live, cameras: name === "playing" ? 0 : state.live.cameras, camera: [state.live.camera.id, name === "playing" || state.live.camera.status] }]);
+  if (key !== drawn) {
+    const changed = !drawn.startsWith(`["${name}"`);
+    drawn = key;
+    stopVideo();
+    $app.className = name;
+    $app.innerHTML = SCREENS[name]();
+    if (changed) scrollTo(0, 0);
+    if (name === "result" && state.round.throws[chosen]) showThrow();
+  }
+  replay(name === "playing" ? game.replays : []);
+  const status = document.getElementById("status");
+  if (status && state.live) status.textContent = liveStatus();
+  const blocked = document.getElementById("blocked");
+  if (blocked && state.live) blocked.hidden = state.live.camera.allowed;
+  const bar = document.getElementById("bar");
+  if (bar) bar.style.width = `${100 * (upload ? upload.progress : state.job.progress)}%`;
+}
+
+function startLive(mode, sure = false, empty = false) {
+  const g = state.live.game;
+  if (!sure && g && !g.finished && g.round_id) {
+    wanted = mode;
+    view = "restart";
+    return;
+  }
+  if (!empty && state.live.darts_in && withDarts()) {
+    wanted = mode;
+    view = "empty";
+    return;
+  }
+  view = null;
+  return order("start", { mode, empty });
+}
+
+async function goTo(next) {
+  step = next;
+  view = null;
+  notice = "";
+  const guide = next === "projector";
+  if ((aimed ?? state.projector).guide !== guide) await aim({ guide });   // también si se quedó encendida al recargar
+}
+
+// --- el proyector ---
+
+async function openProjector() {
+  let place = "width=1280,height=720";
+  try {                                   // si el navegador deja, se abre de una vez en la otra pantalla
+    if (screen.isExtended && window.getScreenDetails) {
+      const details = await getScreenDetails(), other = details.screens.find(s => s !== details.currentScreen);
+      if (other) place = `left=${other.availLeft},top=${other.availTop},width=${other.availWidth},height=${other.availHeight}`;
+    }
+  } catch { /* sin permiso: la persona la arrastra */ }
+  if (!window.open("proyector", "proyector", `popup,${place}`)) notice = "El navegador no dejó abrir la ventana. Permite las ventanas emergentes de esta página y toca otra vez.";
+}
+let sendingAim = false;
+async function aim(change) {
+  aimed = { ...(aimed ?? state.projector), ...change };
+  if (sendingAim) return;                  // al terminar se manda lo último
+  sendingAim = true;
+  try {
+    for (let sent = null; sent !== aimed;) {
+      sent = aimed;
+      if (!(await ask("api/projector", { method: "POST", body: JSON.stringify(sent) })).ok) break;
+    }
+  } catch { /* sin conexión: ya hay un aviso arriba */ }
+  if (state) state.projector = aimed;
+  aimed = null;
+  sendingAim = false;
+}
+function nudge(direction, far = false) {
+  const at = aimed ?? state.projector, d = far ? 40 : 6, limit = (v, low, high) => Math.max(low, Math.min(high, v));
+  return aim({
+    left: () => ({ x: limit(at.x - d, -2752, 2752) }), right: () => ({ x: limit(at.x + d, -2752, 2752) }),
+    up: () => ({ y: limit(at.y - d, -1536, 1536) }), down: () => ({ y: limit(at.y + d, -1536, 1536) }),
+    bigger: () => ({ k: limit(at.k * 1.01, .2, 4) }), smaller: () => ({ k: limit(at.k / 1.01, .2, 4) }),
+    reset: () => ({ x: 0, y: 0, k: 1 }),
+  }[direction]());
+}
+addEventListener("keydown", e => {
+  const keys = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down", "+": "bigger", "=": "bigger", "-": "smaller" };
+  if (screenName() !== "projector" || !keys[e.key] || e.metaKey || e.ctrlKey || e.altKey) return;
+  e.preventDefault();
+  nudge(keys[e.key], e.shiftKey);
+});
+
+// --- la repetición: tus tiros en cámara lenta, uno tras otro ---
+
+const SLOW = .3;
+let replayed = "";
+async function replay(ids) {
+  const key = ids.join();
+  if (key === replayed) return;
+  replayed = key;
+  const clips = (await Promise.all(ids.map(async id => {
+    try {
+      const r = await fetch(`api/live/replay/${id}`);
+      if (!r.ok) return null;
+      const c = await r.json();
+      c.images = await Promise.all(c.frames.map(async f => { const i = new Image(); i.src = `data:image/jpeg;base64,${f.jpg}`; delete f.jpg; await i.decode(); return i; }));
+      return c;
+    } catch { return null; }
+  }))).filter(Boolean);
+  if (!clips.length) { if (replayed === key && key) setTimeout(() => { if (replayed === key) replayed = ""; }, 2000); return; }
+  while (replayed === key) {
+    for (const c of clips) {
+      const t0 = performance.now(), end = c.frames.at(-1).t;
+      for (let t = 0; t < end + 250 && replayed === key;) {
+        await new Promise(requestAnimationFrame);
+        t = (performance.now() - t0) * SLOW;
+        const canvas = document.getElementById("replay");
+        if (canvas) drawReplay(canvas, c, Math.max(0, c.frames.findLastIndex(f => f.t <= t)));
+      }
+    }
+  }
+}
+function drawReplay(canvas, c, i) {
+  const ctx = canvas.getContext("2d"), image = c.images[i], [x, y, w, h] = c.box, W = canvas.width, H = canvas.height;
+  const sw = w * image.width, sh = h * image.height, k = Math.min(W / sw, H / sh), left = (W - sw * k) / 2, top = (H - sh * k) / 2;
+  ctx.clearRect(0, 0, W, H);
+  ctx.drawImage(image, x * image.width, y * image.height, sw, sh, left, top, sw * k, sh * k);
+  const arm = c.frames[i].arm?.map(([px, py]) => [left + (px - x) * image.width * k, top + (py - y) * image.height * k]);
+  if (!arm) return;
+  ctx.strokeStyle = ctx.fillStyle = "#ffc869"; ctx.lineWidth = 4; ctx.lineCap = ctx.lineJoin = "round";
+  ctx.beginPath(); arm.forEach((p, n) => n ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.stroke();
+  for (const p of arm) { ctx.beginPath(); ctx.arc(...p, 6, 0, 7); ctx.fill(); }
+}
+
+function start(mode, sure = false) {
+  const t = state.training;
+  if (!sure && t.mode === "routine" && !t.finished && (t.round_number > 1 || t.pending_round_id)) {
+    wanted = mode;
+    view = "confirm";
+    return;
+  }
+  view = nextFor = null;
+  return post("api/start", { mode });
+}
+
+async function resend(mode) {
+  nextFor = null;
+  if (await post("api/start", { mode })) send();
+}
+
+const ACTIONS = {
+  live: () => { view = null; step = "arm"; return order("place", { camera: null }); },
+  quit: async () => { if (await post("api/quit", {})) view = "closed"; },
+  clips: () => { view = "clips"; notice = ""; },
+  step: (_, id) => goTo(id),
+  camera: (_, id) => order("place", { camera: id ?? null }),
+  prepare: async (_, id) => { if (await order("place", { camera: null })) await goTo(id ?? "arm"); },
+  measure: () => order("measure"),
+  calibrate: () => order("calibrate"),
+  "calibrate-cancel": () => order("cancel_calibration"),
+  "board-pick": (slot, id) => { const p = boardPicks(); p[slot] = id ?? null; if (p[0] === p[1]) p[1] = null; picks = [...p]; },
+  "board-open": () => order("board_open", { cameras: boardPicks().filter(Boolean) }),
+  "board-close": () => { picks = null; return order("board_close"); },
+  "open-projector": openProjector,
+  aim: (_, id) => nudge(id),
+  resume: () => { view = null; if (state.live.phase !== "playing") return order("resume"); },
+  "start-live": (_, id) => startLive(id),
+  "live-sure": () => startLive(wanted, true),
+  "empty-sure": () => startLive(wanted, true, true),
+  reopen: () => order("reopen"),
+  "live-hits": (n, round) => order("hits", { round_id: round, hits: n }),
+  drop: (_, id) => order("drop", { throw_id: id }),
+  fix: (_, id) => { held = shownGame(); fixing = fixing === id ? null : id; notice = ""; },
+  "fix-out": () => putDart(null, null),
+  "fix-remove": () => order("remove_dart", { dart_id: fixing }),
+  "fix-cancel": () => { fixing = null; },
+  "next-round": () => order("next_round"),
+  finish: () => { view = "finish"; fixing = null; },
+  "finish-sure": async () => { if (await order("finish")) view = null; },
+  leave: () => { view = "leave"; },
+  stay: () => { view = null; },
+  "live-stop": async () => { if (await order("stop")) { view = "home"; step = null; } },
+  "start-routine": () => start("routine"),
+  "start-free": () => start("free"),
+  confirm: () => start(wanted, true),
+  "resend-routine": () => resend("routine"),
+  "resend-free": () => resend("free"),
+  cancel: () => { upload.request.abort(); },
+  continue: () => { view = null; },
+  home: () => { view = "home"; notice = ""; },
+  settings: () => { view = "settings"; notice = ""; },
+  retry: send,
+  discard: () => { upload = null; },
+  throw: n => { chosen = n; },
+  hits: async n => {
+    const id = state.round.round_id;
+    await post("api/hits", { round_id: id, hits: n });
+    if (state.training.pending_round_id !== id) notice = ""; // sí llegó, aunque se perdiera la respuesta
+  },
+  next: () => { nextFor = state.round.round_id; notice = ""; },
+};
+async function putDart(x, y) {
+  const id = fixing;
+  if (await (id === "new" ? order("add_dart", { x, y, ...(held.round_id ? { round_id: held.round_id } : {}) }) : order("fix", { dart_id: id, x, y }))) fixing = null;
+}
+let acting = false;        // un doble toque no manda dos veces
+$app.addEventListener("click", async e => {
+  const board = fixing && e.target.closest("#board");
+  if (board && !acting) {
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(board.getScreenCTM().inverse());
+    acting = true;
+    try { await putDart(Math.round(p.x * 10) / 10, Math.round(-p.y * 10) / 10); } finally { acting = false; }
+    return render();
+  }
+  const b = e.target.closest("[data-action]");
+  if (!b || acting) return;
+  if (b.dataset.action === "aim") return nudge(b.dataset.id, e.shiftKey);   // se toca muchas veces seguidas
+  acting = true;
+  try { await ACTIONS[b.dataset.action](Number(b.dataset.n), b.dataset.id); } finally { acting = false; }
+  render();
+});
+$app.addEventListener("change", e => {
+  const file = e.target.files?.[0];
+  if (file) choose(file, e.target.dataset.kind);
+});
+
+// --- el brazo sobre el video ---
+
+function drawArm(ctx, [s, e, w], line, joint) {
+  ctx.lineCap = ctx.lineJoin = "round";
+  for (const [width, color] of [[line + 4, "rgba(0,0,0,.55)"], [line, "#fff"]]) {
+    ctx.lineWidth = width; ctx.strokeStyle = color;
+    ctx.beginPath(); ctx.moveTo(...s); ctx.lineTo(...e); ctx.lineTo(...w); ctx.stroke();
+  }
+  ctx.fillStyle = "#ffc869";
+  for (const p of [s, e, w]) { ctx.beginPath(); ctx.arc(...p, joint, 0, 7); ctx.fill(); }
+}
+
+function drawPath(ctx, points) {
+  ctx.lineWidth = 3; ctx.strokeStyle = "#ffd166"; ctx.lineJoin = "round";
+  ctx.beginPath(); points.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.stroke();
+}
+
+function fitCanvas(canvas) {
+  const scale = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * scale) || canvas.height !== Math.round(h * scale)) {
+    canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return [ctx, w, h];
+}
+
+function drawFigure(canvas, figure) {
+  const [ctx, w, h] = fitCanvas(canvas);
+  if (!figure) return;
+  const all = [...figure.arm, ...figure.wrist_path];
+  const xs = all.map(p => p[0]), ys = all.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const k = Math.min((w - 48) / Math.max(x1 - x0, .1), (h - 48) / Math.max(y1 - y0, .1));
+  const put = ([x, y]) => [w / 2 + (x - (x0 + x1) / 2) * k, h / 2 + (y - (y0 + y1) / 2) * k];
+  drawPath(ctx, figure.wrist_path.map(put));
+  drawArm(ctx, figure.arm.map(put), 8, 8);
+}
+
+function showThrow() {
+  const { throws, trace } = state.round, t = throws[chosen];
+  const canvas = document.getElementById("canvas"), stage = document.getElementById("stage"), video = document.getElementById("video");
+  if (!video) {
+    const draw = () => drawFigure(canvas, t.figure);
+    draw();
+    addEventListener("resize", draw);
+    stopVideo = () => { removeEventListener("resize", draw); stopVideo = () => {}; };
+    return;
+  }
+  const from = Math.max(0, t.start_ms - 300) / 1000, to = (t.end_ms + 300) / 1000;
+  let alive = true;
+  const frame = ms => {
+    if (!alive) return;
+    let lo = 0, hi = trace.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (trace[mid][0] < ms) lo = mid + 1; else hi = mid; }
+    if (lo && ms - trace[lo - 1][0] < trace[lo][0] - ms) lo--;
+    const [ctx, w, h] = fitCanvas(canvas);
+    const put = (row, i) => [row[i] * w, row[i + 1] * h];
+    const path = trace.filter(row => row.length === 7 && row[0] >= t.start_ms && row[0] <= Math.min(trace[lo][0], t.end_ms));
+    if (path.length > 1) drawPath(ctx, path.map(row => put(row, 5)));
+    if (trace[lo].length === 7) drawArm(ctx, [1, 3, 5].map(i => put(trace[lo], i)), 4, 5);
+    if (ms / 1000 >= to || video.ended) { video.currentTime = from; play(); }
+  };
+  // En modo de bajo consumo iOS no reproduce solo: hay que tocar el video.
+  const hint = document.getElementById("tap");
+  const play = () => video.play().catch(() => { if (alive) hint.hidden = false; });
+  video.onplaying = () => { hint.hidden = true; };
+  video.onloadedmetadata = () => {
+    const ratio = video.videoWidth / video.videoHeight;
+    stage.style.aspectRatio = ratio;
+    stage.style.maxWidth = `calc(56vh * ${ratio})`;
+    video.currentTime = from;
+    play();
+  };
+  video.onclick = () => video.paused ? play() : video.pause();
+  // Safari no reproduce algunos videos que la Mac sí lee: en ese caso queda la figura.
+  video.onerror = () => { if (alive) { alive = false; video.remove(); drawFigure(canvas, t.figure); } };
+  if (video.requestVideoFrameCallback) {
+    const tick = (_, meta) => { frame(meta.mediaTime * 1000); if (alive) video.requestVideoFrameCallback(tick); };
+    video.requestVideoFrameCallback(tick);
+  } else {
+    const tick = () => { frame(video.currentTime * 1000); if (alive) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }
+  video.onended = () => { if (alive) { video.currentTime = from; play(); } };
+  stopVideo = () => { alive = false; video.pause(); stopVideo = () => {}; };
+}
+
+// Pide la siguiente imagen en cuanto llega la anterior: va tan rápido como la cámara, sin acumular retraso.
+(async function preview() {
+  const shot = document.getElementById("shot"), on = shot && state?.live?.camera.status === "ok";
+  if (on) await new Promise(done => {
+    shot.onload = shot.onerror = done;
+    setTimeout(done, 1000);
+    shot.src = `api/live/preview.jpg?n=${Date.now()}`;
+  });
+  setTimeout(preview, on ? 15 : 200);
+})();
+(async function poll() {
+  await refresh();
+  setTimeout(poll, state?.live ? LIVE_MS : 1000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Proyector</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+* { margin:0; box-sizing:border-box; }
+html, body { height:100%; background:#000; overflow:hidden; cursor:none; }
+svg { display:block; width:100vw; height:100vh; }
+svg text { font-family:"Baskerville", Georgia, serif; font-weight:600; font-variant-numeric:lining-nums; text-anchor:middle; }
+svg .label { font-size:66px; font-style:italic; opacity:.72; }
+.chalk { fill:#f3eee2; filter:url(#chalk); }
+.chalk.good { fill:#ffc869; }
+.stroke { fill:none; stroke:#f3eee2; stroke-linecap:round; stroke-linejoin:round; filter:url(#chalk); }
+.soft { opacity:.72; }
+#screen { position:fixed; will-change:transform; border-radius:2px; }
+</style>
+</head>
+<body>
+<!-- Coordenadas en pixeles de mueble.jpg (2752 × 1536). 947 px = 60 cm: la diana mide 45 cm y `scoring/` vigila hasta
+     28 cm del centro; por eso el hueco queda en negro mientras se juega.
+     Teclas: flechas mueven, + y - cambian el tamaño, G muestra la guía de la diana, 0 vuelve al inicio, F pantalla completa. -->
+<svg viewBox="0 0 2752 1536">
+  <defs>
+    <filter id="chalk" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="2" seed="4" result="wobble"/>
+      <feDisplacementMap in="SourceGraphic" in2="wobble" scale="5" xChannelSelector="R" yChannelSelector="G" result="drawn"/>
+      <feTurbulence type="fractalNoise" baseFrequency=".16 .3" numOctaves="4" seed="9" result="grain"/>
+      <feColorMatrix in="grain" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 -3 2.55" result="holes"/>
+      <feComposite in="drawn" in2="holes" operator="in" result="dusty"/>
+      <feGaussianBlur in="drawn" stdDeviation="9" result="dust"/>
+      <feComponentTransfer in="dust" result="halo"><feFuncA type="linear" slope=".2"/></feComponentTransfer>
+      <feMerge><feMergeNode in="halo"/><feMergeNode in="dusty"/></feMerge>
+    </filter>
+    <filter id="lamp" x="-5%" y="-60%" width="110%" height="220%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="16" result="glow"/>
+      <feComponentTransfer in="glow" result="soft"><feFuncA type="linear" slope=".45"/></feComponentTransfer>
+      <feMerge><feMergeNode in="soft"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <radialGradient id="light" cx="1371" cy="763" r="690" gradientUnits="userSpaceOnUse">
+      <stop offset=".5" stop-color="#ffd09a"/><stop offset="1" stop-color="#8a5a30"/>
+    </radialGradient>
+    <clipPath id="hole"><rect x="893" y="250" width="955" height="1026"/></clipPath>
+  </defs>
+  <g id="stage">
+    <image href="mueble.jpg" width="2752" height="1536"/>
+    <rect x="893" y="250" width="955" height="1026" fill="#000"/>
+    <g id="heat" clip-path="url(#hole)"></g>
+    <g id="left"></g>
+    <g id="right"></g>
+    <text id="beam" x="1376" y="108" font-size="72" fill="#d79a52" filter="url(#lamp)"></text>
+    <text id="shelf" x="1376" fill="#ffd9a0" filter="url(#lamp)"></text>
+    <text id="hint" x="1376" y="1512" fill="#d79a52"></text>
+    <g id="guide" visibility="hidden" fill="none" stroke="#fff" stroke-width="4">
+      <circle cx="1371" cy="763" r="355"/><circle cx="1371" cy="763" r="442" stroke="#777" stroke-dasharray="14 14"/>
+      <path d="M1341 763H1401M1371 733V793"/>
+    </g>
+  </g>
+</svg>
+<canvas id="screen" hidden></canvas>
+<script>
+"use strict";
+// Mientras se lanza nada se mueve (coach/AGENTS.md C4). La repetición corre con la ronda completa, da dos vueltas y para.
+const TARGET = { T20: "Triple 20", BULL: "Bull", D20: "Doble 20", D16: "Doble 16", D8: "Doble 8" };
+const LEFT = 473, RIGHT = 2280, WIDE = 470;              // centros y ancho útil de las pizarras
+const CENTER = [1371, 763], PX_PER_MM = 355 / 225;
+const VIDEO = { x: 232, y: 278, w: 484, h: 563 };        // la repetición, en la pizarra izquierda
+const PREVIEW = { x: 232, y: 420, w: 484, h: 272 };
+const SLOW = .3, LAPS = 2, PAUSE_MS = 700;
+const LIVE_MS = 200, CALM_MS = 1000;
+const NS = "http://www.w3.org/2000/svg";
+const $ = id => document.getElementById(id);
+let version = null, drawn = null;
+
+const degrees = v => v == null ? "—" : `${Math.round(v)}°`;
+const sector = s => s === "0" ? "fuera" : s === "50" ? "Bull" : s.replace(/^S/, "");
+const lower = s => s[0].toLowerCase() + s.slice(1);
+
+// --- piezas ---
+
+function make(tag, attributes, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+}
+function fit(e, size, width) {          // encoge la letra hasta que quepa
+  e.setAttribute("font-size", size);
+  const w = e.getComputedTextLength();
+  if (w > width) e.setAttribute("font-size", Math.floor(size * width / w));
+}
+function chalk(side, text, y, size, extra = "") {
+  const e = make("text", { class: `chalk ${extra}`, x: side === "left" ? LEFT : RIGHT, y }, text);
+  $(side).append(e);
+  if (size) fit(e, size, WIDE);
+  else if (e.getComputedTextLength() > WIDE) { e.style.fontSize = `${Math.floor(66 * WIDE / e.getComputedTextLength())}px`; }
+}
+function paragraph(side, text, y) {     // varias líneas de gis
+  const lines = [""];
+  for (const word of text.split(" ")) {
+    if (lines.at(-1) && (lines.at(-1) + word).length > 16) lines.push(word);
+    else lines[lines.length - 1] += (lines.at(-1) && " ") + word;
+  }
+  lines.forEach((line, i) => chalk(side, line, y + i * 84, 0, "label"));
+}
+const rule = side => $(side).append(make("path", {
+  class: "stroke soft", "stroke-width": 4,
+  d: side === "left" ? "M262 868C390 862 560 872 688 866" : "M2069 868C2190 873 2370 861 2495 867",
+}));
+function total(side, value, label) {
+  rule(side);
+  chalk(side, value, 1066, side === "left" ? 222 : 262);
+  chalk(side, label, 1180, 0, "label");
+}
+function words(beam, text = "", hint = "") {
+  $("beam").textContent = beam;
+  $("shelf").textContent = text;
+  $("hint").textContent = hint;
+  $("shelf").setAttribute("y", hint ? 1448 : 1483);
+  fit($("shelf"), hint ? 78 : 92, 2350);
+  fit($("hint"), 50, 2350);
+}
+function clear() {
+  for (const id of ["left", "right", "heat"]) $(id).replaceChildren();
+}
+
+// --- el brazo ---
+
+function limb([ax, ay], [bx, by], ra, rb) {
+  const d = Math.hypot(bx - ax, by - ay) || 1, nx = (ay - by) / d, ny = (bx - ax) / d;
+  return `M${ax + nx * ra} ${ay + ny * ra}L${bx + nx * rb} ${by + ny * rb}A${rb} ${rb} 0 0 0 ${bx - nx * rb} ${by - ny * rb}L${ax - nx * ra} ${ay - ny * ra}A${ra} ${ra} 0 0 0 ${ax + nx * ra} ${ay + ny * ra}Z`;
+}
+function drawArm({ arm, poses }) {
+  const [shoulder, elbow, wrist] = arm, all = [...arm, ...poses.flat()];
+  const xs = all.map(p => p[0]), ys = all.map(p => p[1]);
+  const x0 = Math.min(...xs) - .13, x1 = Math.max(...xs) + .1, y0 = Math.min(...ys) - .1, y1 = Math.max(...ys) + .13;
+  const k = Math.min(450 / (x1 - x0), 520 / (y1 - y0));
+  const put = ([x, y]) => [LEFT + (x - (x0 + x1) / 2) * k, 560 + (y - (y0 + y1) / 2) * k];
+  const group = make("g", { class: "stroke" });
+  poses.forEach(([e, w], i) => group.append(make("path", {
+    d: limb(put(e), put(w), .088 * k, .059 * k), "stroke-width": 3.2, opacity: .22 + .45 * i / poses.length,
+  })));
+  group.append(make("path", {
+    d: limb(put(elbow), put(wrist), .088 * k, .059 * k) + limb(put(shoulder), put(elbow), .127 * k, .093 * k),
+    "stroke-width": 7, style: "fill:#f3eee2;fill-opacity:.3",
+  }));
+  $("left").append(group);
+}
+
+// --- video: la cámara al acomodar y la repetición ---
+
+const screen = $("screen"), pen = screen.getContext("2d");
+let spot = VIDEO;
+function putScreen(where = spot) {
+  spot = where;
+  const m = $("stage").getScreenCTM(), dpr = devicePixelRatio || 1;
+  screen.style.left = `${where.x * m.a + m.e}px`;
+  screen.style.top = `${where.y * m.d + m.f}px`;
+  screen.style.width = `${where.w * m.a}px`;
+  screen.style.height = `${where.h * m.d}px`;
+  const w = Math.round(where.w * m.a * dpr), h = Math.round(where.h * m.d * dpr);
+  if (screen.width !== w || screen.height !== h) { screen.width = w; screen.height = h; }
+}
+
+let wanted = "", clips = new Map(), showClip = null;
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+async function load(id) {
+  if (clips.has(id)) return clips.get(id);
+  const r = await fetch(`api/live/replay/${id}`);
+  if (!r.ok) return null;
+  const clip = await r.json();
+  clip.images = await Promise.all(clip.frames.map(async f => {
+    const image = new Image();
+    image.src = `data:image/jpeg;base64,${f.jpg}`;
+    delete f.jpg;
+    await image.decode();
+    return image;
+  }));
+  clips.set(id, clip);
+  return clip;
+}
+function drawFrame(clip, i) {
+  const image = clip.images[i], [x, y, w, h] = clip.box, W = screen.width, H = screen.height;
+  const sw = w * image.width, sh = h * image.height, k = Math.min(W / sw, H / sh);
+  const left = (W - sw * k) / 2, top = (H - sh * k) / 2;
+  pen.fillStyle = "#15110f"; pen.fillRect(0, 0, W, H);
+  pen.drawImage(image, x * image.width, y * image.height, sw, sh, left, top, sw * k, sh * k);
+  const arm = clip.frames[i].arm;
+  if (!arm) return;
+  const points = arm.map(([px, py]) => [left + (px - x) * image.width * k, top + (py - y) * image.height * k]);
+  pen.lineCap = pen.lineJoin = "round";
+  pen.strokeStyle = pen.fillStyle = "#ffc869";
+  pen.lineWidth = W * .009;
+  pen.beginPath(); points.forEach((p, n) => n ? pen.lineTo(...p) : pen.moveTo(...p)); pen.stroke();
+  for (const p of points) { pen.beginPath(); pen.arc(...p, W * .014, 0, 7); pen.fill(); }
+}
+async function replay(ids, onClip) {
+  const key = ids.join();
+  if (key === wanted) { showClip = onClip; return; }
+  wanted = key;
+  showClip = onClip;
+  if (!ids.length) { clips.clear(); return; }
+  const ready = (await Promise.all(ids.map(id => load(id).catch(() => null)))).map((clip, i) => [ids[i], clip]).filter(([, c]) => c);
+  for (let lap = 0; lap < LAPS; lap++) {
+    for (const [id, clip] of ready) {
+      if (wanted !== key) return;
+      screen.hidden = false;
+      putScreen(VIDEO);
+      showClip(id);
+      const t0 = performance.now(), end = clip.frames.at(-1).t;
+      for (let t = 0, shown = -1; t < end;) {
+        await new Promise(requestAnimationFrame);
+        if (wanted !== key) return;
+        t = (performance.now() - t0) * SLOW;
+        const i = Math.max(0, clip.frames.findLastIndex(f => f.t <= t));
+        if (i !== shown) { shown = i; drawFrame(clip, i); }
+      }
+      await sleep(PAUSE_MS);
+    }
+  }
+}
+
+let previewing = false;
+(async function preview() {               // pide la siguiente en cuanto llega la anterior, sin acumular retraso
+  if (previewing) {
+    const image = new Image();
+    image.src = `api/live/preview.jpg?n=${Date.now()}`;
+    await Promise.race([image.decode().catch(() => null), sleep(1000)]);
+    if (previewing && image.naturalWidth) {
+      screen.hidden = false;
+      putScreen(PREVIEW);
+      pen.drawImage(image, 0, 0, screen.width, screen.height);
+    }
+  }
+  setTimeout(preview, previewing ? 15 : 200);
+})();
+
+// --- mapa de calor: sobre la diana de verdad ---
+
+const EMBERS = [[0, 38, 22, 12], [.2, 104, 34, 12], [.45, 196, 62, 16], [.68, 246, 128, 34], [.86, 255, 200, 98], [1, 255, 244, 214]];
+function ember(v) {
+  const i = Math.max(1, EMBERS.findIndex(e => e[0] >= v)), [a, ...from] = EMBERS[i - 1], [b, ...to] = EMBERS[i];
+  return from.map((c, n) => c + (to[n] - c) * (v - a) / (b - a));
+}
+function heatImage(points) {              // un pixel por milímetro
+  const size = 460, sigma = 15, reach = 52, density = new Float32Array(size * size);
+  for (const [x, y] of points) {
+    const cx = size / 2 + x, cy = size / 2 - y;                // en la diana, y crece hacia arriba
+    for (let py = Math.max(0, Math.floor(cy - reach)); py < Math.min(size, cy + reach); py++)
+      for (let px = Math.max(0, Math.floor(cx - reach)); px < Math.min(size, cx + reach); px++)
+        density[py * size + px] += Math.exp(-((px - cx) ** 2 + (py - cy) ** 2) / (2 * sigma * sigma));
+  }
+  const top = Math.max(2, density.reduce((a, b) => Math.max(a, b), 0));   // un dardo solo no llega a blanco
+  const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
+  canvas.width = canvas.height = size;
+  const image = ctx.createImageData(size, size);
+  density.forEach((d, i) => image.data.set([...ember((d / top) ** .65), 255], i * 4));
+  ctx.putImageData(image, 0, 0);
+  return canvas.toDataURL();
+}
+function drawHeat(points) {
+  const [x, y] = CENTER, r = 225 * PX_PER_MM, half = 230 * PX_PER_MM;
+  const clip = make("clipPath", { id: "disc" });
+  clip.append(make("circle", { cx: x, cy: y, r }));
+  $("heat").append(
+    make("image", { href: "madera.jpg", x: 640, y: 248, width: 2640 * .98, height: 1050 * .98, style: "filter:brightness(2.5)" }),
+    make("rect", { x: 893, y: 250, width: 955, height: 1026, fill: "url(#light)", style: "mix-blend-mode:multiply" }),
+    clip,
+    make("image", { href: heatImage(points), x: x - half, y: y - half, width: 2 * half, height: 2 * half, "clip-path": "url(#disc)" }),
+  );
+  // Los alambres de la diana, muy tenues: sobre la de verdad casi coinciden con los suyos.
+  const wires = make("g", { fill: "none", stroke: "#ffbf73", "stroke-width": 2.5, opacity: .3 });
+  for (const mm of [6.35, 15.9, 99, 107, 162, 170]) wires.append(make("circle", { cx: x, cy: y, r: mm * PX_PER_MM }));
+  for (let a = 9; a < 360; a += 18) {
+    const s = Math.sin(a * Math.PI / 180) * PX_PER_MM, c = Math.cos(a * Math.PI / 180) * PX_PER_MM;
+    wires.append(make("path", { d: `M${x + 15.9 * s} ${y - 15.9 * c}L${x + 170 * s} ${y - 170 * c}` }));
+  }
+  $("heat").append(wires, make("circle", { cx: x, cy: y, r: r + 5, fill: "none", stroke: "#000", "stroke-width": 14, opacity: .55 }));
+}
+
+// --- qué se ve ---
+
+function slot(s) {
+  if (!s) return;
+  if (s.ok) {
+    drawArm(s.figure);
+    total("left", degrees(s.metrics.follow_through_angle_deg), "extensión del brazo");
+  } else {
+    paragraph("left", lower(s.reason), 560);
+  }
+}
+function darts(slots) {
+  slots.slice(0, 3).forEach(({ dart, dart_missing }, i) => {
+    const text = dart ? sector(dart.sector) : dart_missing ? "—" : "…";
+    chalk("right", text, 446 + 176 * i, text === "fuera" ? 110 : 172, dart?.hit ? "good" : dart?.unsure ? "soft" : "");
+  });
+}
+
+function updateGame({ camera, scoring, game }) {
+  const { slots, complete } = game;
+  clear();
+  if (game.finished) return finish(game);
+  const round = `Ronda ${game.round_number}${game.rounds_total ? ` de ${game.rounds_total}` : ""}`;
+  words(
+    complete && game.by_darts ? `${round} · saca tus dardos` : [game.mode === "501" ? "501" : "", round, TARGET[game.target]].filter(Boolean).join(" · "),
+  );
+  darts(slots);
+  if (game.mode === "501") total("right", game.remaining, { bust: "te pasaste", checkout: "¡cerraste!" }[game.outcome] ?? "te quedan");
+  else if (game.target && game.hits != null) total("right", `${game.hits} de ${Math.max(game.darts_known, slots.length)}`, "aciertos");
+  else if (game.points != null && slots.length) total("right", game.points, "puntos");
+
+  const left = s => { $("left").replaceChildren(); slot(s); };
+  const onClip = id => {
+    $("left").replaceChildren();
+    const i = slots.findIndex(s => s.throw_id === id);
+    total("left", slots[i]?.ok ? degrees(slots[i].metrics.follow_through_angle_deg) : "—", `extensión, dardo ${i + 1}`);
+  };
+  const ids = game.replays ?? [];
+  if (!ids.length || ids.join() !== wanted) { if (!ids.length) screen.hidden = true; left(slots.at(-1)); }
+  else if (playing) onClip(playing);
+  replay(ids, id => { playing = id; onClip(id); });
+  if (!ids.length) playing = null;
+
+  const last = slots.at(-1);
+  if (camera.status === "opening") words($("beam").textContent, "Abriendo la cámara del brazo…");
+  else if (camera.status !== "ok") words($("beam").textContent, "No tengo imagen de la cámara del brazo", "Tu ronda sigue guardada.");
+  else if (game.by_darts && !scoring) words($("beam").textContent, "El puntaje se cerró", "Ábrelo en la página de control. Tu ronda sigue guardada.");
+  else if (complete) words($("beam").textContent, game.advice?.observation, game.advice?.suggestion || (game.next_target ? `Sigue ${TARGET[game.next_target]}` : ""));
+  else words($("beam").textContent, last ? last.note ?? "" : "Lanza cuando quieras");
+}
+let playing = null;
+
+function finish({ mode, summary, advice }) {
+  replay([], () => {});
+  playing = null;
+  screen.hidden = true;
+  drawHeat(summary.heat);
+  if (summary.darts) {
+    total("left", summary.darts, summary.darts === 1 ? "dardo" : "dardos");
+    chalk("left", "donde más caíste", 400, 0, "label");
+    summary.top.forEach((n, i) => chalk("left", n, 540 + 125 * i, 120 - 18 * i));
+  }
+  if (mode === "501") {
+    chalk("right", summary.won ? "¡Ganaste!" : "501", 600, summary.won ? 130 : 190, summary.won ? "good" : "");
+    total("right", summary.won ? summary.darts : summary.remaining ?? 501, summary.won ? "dardos usados" : "te quedaron");
+  } else if (mode === "routine") {
+    summary.hits.forEach((h, i) => {
+      chalk("right", h.darts ? `${h.hits} de ${h.darts}` : "—", 470 + 270 * i, 130);
+      chalk("right", h.label, 550 + 270 * i, 0, "label");
+    });
+  } else {
+    total("right", summary.points, "puntos");
+    chalk("right", summary.rounds, 570, 200);
+    chalk("right", summary.rounds === 1 ? "ronda" : "rondas", 670, 0, "label");
+  }
+  words(summary.won ? "Partida ganada" : "Así cayeron tus dardos", advice?.observation ?? (summary.darts ? "Buen entrenamiento" : "Terminaste sin lanzar"), advice?.suggestion);
+}
+
+function updateLive(live) {
+  const { phase, camera, message, measuring } = live;
+  previewing = phase === "placing" && camera.status === "ok";
+  if (phase === "playing") return updateGame(live);
+  replay([], () => {});
+  clear();
+  if (!previewing) screen.hidden = true;
+  if (phase === "placing") {
+    if (camera.status === "lost") return words("Preparar cámaras", "No tengo imagen de esta cámara", "Elige otra en la página de control.");
+    return words("Preparar cámaras", message ?? "De lado, que se vea de la cabeza a la cadera");
+  }
+  total("right", measuring.seconds_left, "segundos");
+  words("Medir el brazo quieto", measuring.stage === "ready" ? "Levanta el brazo como al apuntar" : "No te muevas");
+}
+
+function updateClips({ round, training }) {          // con grabaciones
+  previewing = false;
+  screen.hidden = true;
+  replay([], () => {});
+  clear();
+  if (training.finished) {
+    training.summary.hits.forEach((h, i) => {
+      chalk("right", `${h.hits} de ${h.darts}`, 470 + 270 * i, 130);
+      chalk("right", h.label, 550 + 270 * i, 0, "label");
+    });
+    return words("Con grabaciones", "Rutina terminada");
+  }
+  if (!round) return words("", training.mode ? "Graba tu primera ronda" : "Elige cómo vas a practicar");
+  const head = [`Ronda ${round.number}`, TARGET[round.target]].filter(Boolean).join(" · "), good = round.throws.filter(t => t.ok);
+  if (!good.length) return words(head, "No pude evaluar esta ronda", round.throws[0]?.reason ?? "no encontré tiros en el video");
+  const last = good.at(-1);
+  drawArm(last.figure);
+  total("left", degrees(last.metrics.follow_through_angle_deg), "extensión del brazo");
+  total("right", degrees(last.metrics.elbow_min_angle_deg), "codo doblado");
+  words(head, round.advice.observation, round.advice.suggestion);
+}
+
+// --- dónde cae en la pared ---
+
+const START = { x: 0, y: 0, k: 1, guide: false };
+let at = { ...START }, touched = 0, sending = null, guideOff = false;
+function place() {
+  $("stage").setAttribute("transform", `translate(${CENTER[0] + at.x} ${CENTER[1] + at.y}) scale(${at.k}) translate(${-CENTER[0]} ${-CENTER[1]})`);
+  $("guide").setAttribute("visibility", at.guide && !guideOff ? "visible" : "hidden");
+  putScreen();
+}
+function save() {
+  touched = Date.now();
+  clearTimeout(sending);
+  sending = setTimeout(() => fetch("api/projector", { method: "POST", body: JSON.stringify(at) }).catch(() => {}), 150);
+}
+addEventListener("keydown", e => {
+  const step = e.shiftKey ? 40 : 6, key = e.key.toLowerCase();
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (key === "f") { e.preventDefault(); return document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); }
+  if (key === "arrowleft") at.x -= step;
+  else if (key === "arrowright") at.x += step;
+  else if (key === "arrowup") at.y -= step;
+  else if (key === "arrowdown") at.y += step;
+  else if (key === "+" || key === "=") at.k = Math.min(4, at.k * 1.01);
+  else if (key === "-") at.k = Math.max(.2, at.k / 1.01);
+  else if (key === "0") at = { ...START, guide: at.guide };
+  else if (key === "g") at.guide = !at.guide;
+  else return;
+  e.preventDefault();
+  at.x = Math.max(-2752, Math.min(2752, at.x));
+  at.y = Math.max(-1536, Math.min(1536, at.y));
+  place();
+  save();
+});
+addEventListener("dblclick", () => document.documentElement.requestFullscreen());
+addEventListener("resize", () => putScreen());
+
+// --- al día con la app ---
+
+function update(state) {
+  const playingNow = state.live?.phase === "playing";
+  if (Date.now() - touched > 1000 && JSON.stringify([state.projector, playingNow]) !== JSON.stringify([at, guideOff])) {
+    at = { ...state.projector };
+    guideOff = playingNow;              // la guía en la diana estorba a la detección
+    place();
+  }
+  const { live, round, training } = state;
+  const key = live ? JSON.stringify({ ...live, camera: live.camera.status, cameras: 0, board: 0 })
+    : `${training.finished}|${round?.round_id}|${training.mode}`;
+  if (key === drawn) return;
+  drawn = key;
+  live ? updateLive(live) : updateClips(state);
+}
+place();
+(async function poll() {
+  let wait = CALM_MS;
+  try {
+    const r = await fetch("api/state", { cache: "no-store" });
+    if (r.ok) {
+      const state = await r.json();
+      version ??= state.version;
+      if (state.version !== version) return location.reload();
+      update(state);
+      if (state.live || state.projector.guide) wait = LIVE_MS;
+    }
+  } catch (e) { console.error(e); /* sin conexión: se queda lo último que mostró */ }
+  setTimeout(poll, wait);
+})();
+</script>
+</body>
+</html>

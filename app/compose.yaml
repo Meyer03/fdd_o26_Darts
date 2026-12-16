@@ -1,0 +1,14 @@
+# Uso: cd app && docker compose up --build
+name: dardos
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: app/Dockerfile
+    image: dardos
+    ports:
+      - "8000:8000" # abierto a la red local, para que entre el teléfono
+    volumes:
+      - datos:/datos
+volumes:
+  datos: # logs, medición del brazo quieto, posición del proyector y clave

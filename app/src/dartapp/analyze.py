@@ -28,8 +28,9 @@ from dartapp.video import ClipProblem, read_clip
 
 APP_DIR = Path(__file__).resolve().parents[2]
 CONFIG_PATH = APP_DIR / "config.toml"
+DATA_DIR = Path(os.environ.get("DARTAPP_DATA") or APP_DIR)  # logs, mediciones y clave; en Docker, un volumen
 FIGURE_POSES = 10  # cuántas posiciones del brazo se dibujan, del fondo a la extensión
-FLOOR_PATH = APP_DIR / "baselines" / "noise_floor.json"
+FLOOR_PATH = DATA_DIR / "baselines" / "noise_floor.json"
 
 
 @dataclass(frozen=True)

@@ -6,6 +6,7 @@ import pytest
 
 from dartapp import devices
 from dartapp.devices import Camera, open_camera
+from dartapp.types import Refused
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="solo macOS")
@@ -14,6 +15,14 @@ def test_real_list_is_sorted_like_opencv():
     assert [c.id for c in found] == sorted(c.id for c in found)
     assert all(c.id and c.name and c.kind in ("iphone", "mac", "other") for c in found)
     assert isinstance(devices.allowed(), bool)
+
+
+@pytest.mark.parametrize("ask", [devices.refresh, devices.allowed, devices.list_cameras])
+def test_outside_macos_it_says_why(monkeypatch, ask):
+    """Dentro de Docker no hay cámaras de la Mac: la página muestra esta frase en vez de un error."""
+    monkeypatch.setattr(devices.sys, "platform", "linux")
+    with pytest.raises(Refused, match="En vivo.*Docker"):
+        ask()
 
 
 @pytest.mark.parametrize(

@@ -6,9 +6,12 @@ la misma lista que usa OpenCV (ordenada por identificador) para abrir siempre la
 
 import ctypes
 import ctypes.util
+import sys
 from dataclasses import dataclass
 
 import cv2
+
+from dartapp.types import Refused
 
 _ALLOWED = 3  # AVAuthorizationStatusAuthorized
 _POOL = b"NSAutoreleasePool"
@@ -60,6 +63,8 @@ _objc: _ObjC | None = None
 
 def _runtime() -> _ObjC:
     global _objc
+    if sys.platform != "darwin":
+        raise Refused("En vivo usa las cámaras de la Mac y no funciona dentro de Docker. Elige Con grabaciones.")
     if _objc is None:
         _objc = _ObjC()
     return _objc

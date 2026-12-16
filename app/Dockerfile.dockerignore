@@ -1,0 +1,14 @@
+# Se excluye todo y solo entra lo que la app usa: ni videos, ni logs, ni mediciones, ni la clave.
+*
+!app/requirements.txt
+!app/pyproject.toml
+!app/config.toml
+!app/src
+!app/tests
+!coach/rules.toml
+!coach/models/pose_landmarker_full.task
+**/__pycache__
+**/.DS_Store
+**/*.local.toml
+**/logs
+**/baselines

@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from dartapp import devices
-from dartapp.analyze import APP_DIR, CONFIG_PATH
+from dartapp.analyze import CONFIG_PATH, DATA_DIR
 from dartapp.board import Board
 from dartapp.capture import Capture
 from dartapp.config import load_config, resolve_path
@@ -56,6 +56,8 @@ def _print_addresses(port: int, key: str) -> None:
         print(f"  http://{name}.local:{port}/{key}/")
     if ip:
         print(f"  http://{ip}:{port}/{key}/   (si la otra no abre)")
+    if not (name or ip):
+        print(f"  http://<IP de esta computadora>:{port}/{key}/")
     print("\nCtrl+C para cerrar.", flush=True)
 
 
@@ -165,7 +167,7 @@ def run(config_path: Path, data_dir: Path, host: str = "", options: Sequence[str
 
 
 def main() -> int:
-    return run(CONFIG_PATH, APP_DIR, options=sys.argv[1:])
+    return run(CONFIG_PATH, DATA_DIR, options=sys.argv[1:])
 
 
 if __name__ == "__main__":

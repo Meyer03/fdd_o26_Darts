@@ -18,7 +18,9 @@ from dartscore.board import CALIBRATION_LABELS, HELP_TEXT, MISS_HIT, parse_hit, 
 from dartscore.calibration import (
     board_diameter_px,
     board_to_image,
+    camera_direction_deg,
     camera_separation_deg,
+    dart_lines_angle_deg,
     compute_homography,
     image_to_board,
     load_calibration,
@@ -412,10 +414,13 @@ class Controller:
         if self.H is not None and self.H2 is not None:
             sep = camera_separation_deg(self.H, self.H2)
             self.camera_separation_deg = sep
-            self.diag_log.emit("camera_separation", separation_deg=round(sep, 1))
+            self.diag_log.emit("camera_separation", separation_deg=round(sep, 1),
+                               camera1_direction_deg=round(camera_direction_deg(self.H), 1),
+                               camera2_direction_deg=round(camera_direction_deg(self.H2), 1),
+                               dart_lines_angle_deg=round(dart_lines_angle_deg(self.H, self.H2), 1))
             if sep < self.min_camera_separation_deg:
                 self._say(f"Las camaras miran casi desde el mismo lado ({sep:.0f} grados). "
-                          "Sube una o muevela al otro lado y pulsa K.", error=True)
+                          "Mueve una al otro lado y pulsa K.", error=True)
 
     def _click_camera_2(self, u: float, v: float) -> None:
         """Clic de corrección en la vista de la cámara 2: se lleva a px de la cámara 1 por la diana."""

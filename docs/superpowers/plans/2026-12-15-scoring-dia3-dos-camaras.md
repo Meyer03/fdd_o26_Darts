@@ -69,7 +69,9 @@
 - Produce:
   - `save_calibration(path, image_pts, frame_w, frame_h, section: str = "calibration") -> None` y `load_calibration(path, section: str = "calibration") -> list[Point] | None`. Las otras secciones del archivo se conservan.
   - `view_azimuth_deg(H: np.ndarray) -> float`, en [0, 180): ángulo sobre la diana (grados; x a la derecha, y hacia arriba, antihorario desde +x) del diámetro proyectado **más corto** del aro de dobles. Es la dirección desde donde mira la cámara. Reusa el muestreo de `viewing_geometry` (`VIEW_SAMPLES`).
-  - `camera_separation_deg(H1, H2) -> float`, en [0, 90]: `d = abs(a1 - a2) % 180; return min(d, 180 - d)`.
+  - `camera_separation_deg(H1, H2) -> float`, en [0, 180]: diferencia entre `camera_direction_deg` de las dos (de qué lado está cada cámara, en [0, 360), por el gradiente de la escala de área de la homografía en el centro).
+  - `dart_lines_angle_deg(H1, H2) -> float`, en [0, 90]: `d = abs(view_azimuth_deg(H1) - view_azimuth_deg(H2)) % 180; return min(d, 180 - d)`.
+  - *Corrección (2026-12-15, tras la sesión `20261215-174606`):* la versión original de `camera_separation_deg` era la fórmula que hoy es `dart_lines_angle_deg`; no distinguía izquierda de derecha y dio 6° con cámaras enfrentadas.
   - `FusionConfig` (dataclass congelada, en `detection_config.py`) con `method: str`, `pair_wait_s: float`, `min_camera_separation_deg: float`, `min_cross_deg: float`, `max_cross_shift_mm: float`, `agree_mm: float`, `uncertainty_mm: float` y `as_dict()`.
   - `FUSION_METHODS = ("cam1", "best", "mean", "cross", "cross_checked")`.
   - `load_fusion_config(config: dict, settings: dict) -> tuple[FusionConfig, list[str]]`, con las mismas reglas que `load_detection_config` y además `ValueError` si `method` no está en `FUSION_METHODS`.
@@ -88,7 +90,7 @@
 
 - [ ] **Paso 1: pruebas que fallan.** En `test_calibration.py`, un helper `_squashed_H(theta_deg, c=math.cos(math.radians(32)))` que comprime los `CALIBRATION_POINTS_MM` por el factor `c` a lo largo de la dirección `theta` (en mm de la diana), voltea y para pasarlos a la imagen y desplaza a (800, 500), y llama a `compute_homography`.
   - `test_view_azimuth_follows_squashed_direction`: `view_azimuth_deg(_squashed_H(90))` ≈ 90 y `view_azimuth_deg(_squashed_H(45))` ≈ 45 (tolerancia 2°).
-  - `test_camera_separation`: `camera_separation_deg(_squashed_H(135), _squashed_H(45))` ≈ 90; `(_squashed_H(10), _squashed_H(170))` ≈ 20; `(_squashed_H(0), _squashed_H(0))` ≈ 0 (tolerancia 2°).
+  - `test_dart_lines_angle_from_squash_axes` (antes `test_camera_separation`), con `dart_lines_angle_deg`: `camera_separation_deg(_squashed_H(135), _squashed_H(45))` ≈ 90; `(_squashed_H(10), _squashed_H(170))` ≈ 20; `(_squashed_H(0), _squashed_H(0))` ≈ 0 (tolerancia 2°).
   - `test_second_calibration_section_keeps_first`: `save_calibration(p, pts1, 1920, 1080)`, después `save_calibration(p, pts2, 1280, 720, section="calibration_2")`. `load_calibration(p) == pts1` y `load_calibration(p, "calibration_2") == pts2`.
   - En `test_detection_config.py`:
     - `test_fusion_config_loads_and_overrides`: `load_fusion_config` con `config.toml` real y `{"fusion": {"method": "mean"}}` → `method == "mean"`, overrides `["method"]`.
@@ -122,14 +124,15 @@
       - sin calibrar → mensaje "Camara 2 sin calibrar: pulsa K y da los clics en su vista";
       - calibrada → `xy = image_to_board(H2, u, v)` y luego `click_dart(*board_to_image(H, *xy))`;
       - si la cámara 1 no está calibrada, el clic se ignora con "Camara 1 sin calibrar: pulsa K".
-  - Tras guardar una calibración con las dos presentes: calcula `camera_separation_deg`, emite el diag `camera_separation` (`separation_deg`) y, si queda bajo `min_camera_separation_deg`, avisa con error: "Las camaras miran casi desde el mismo lado (N grados). Sube una o muevela al otro lado y pulsa K."
+  - Tras guardar una calibración con las dos presentes: calcula `camera_separation_deg`, emite el diag `camera_separation` (`separation_deg`, `camera1_direction_deg`, `camera2_direction_deg`, `dart_lines_angle_deg`) y, si queda bajo `min_camera_separation_deg`, avisa con error: "Las camaras miran casi desde el mismo lado (N grados). Sube una o muevela al otro lado y pulsa K."
 
 - [ ] **Paso 1: pruebas que fallan** (usa el `Controller` de las pruebas existentes con `tmp_path` para los settings):
   - `test_first_calibration_click_picks_camera_2`: `frame_size2 = (1280, 720)`, `K` y 4 clics con `camera=2` → `load_calibration(settings, "calibration_2")` es igual a los clics, `ctrl.H` no cambia, `ctrl.H2` no es `None` y el diag `calibration_saved` trae `camera == 2`.
   - `test_calibration_ignores_clicks_on_other_camera`: `K`, el primer clic en la cámara 1 y luego un clic en la cámara 2 → `len(ctrl.calibrating) == 1` y el mensaje contiene "Sigue en la camara 1".
   - `test_click_on_camera_2_maps_to_camera_1_pixels`: la H de la cámara 1 es `synth.H` y H2 es otra homografía conocida. Un clic con `camera=2` sobre la imagen de T20 en la cámara 2 anota `T20`, con `inputs[-1].tip_px` ≈ `board_to_image(synth.H, *xy)` (tolerancia 0.5 px).
   - `test_click_on_camera_2_without_calibration_is_ignored` (Foco 3): sin H2, un clic con `camera=2` → no se anota nada, el mensaje contiene "Camara 2 sin calibrar" y no hay excepción.
-  - `test_close_cameras_warn_on_calibration`: con calibraciones que dan una separación de ~10°, el diag `camera_separation` registra ≈ 10 y `message_is_error` es True.
+  - `test_close_cameras_warn_on_calibration`: con cámaras de perspectiva (`synth.camera_pts`) a 100° y 80°, el diag registra una separación ≈ 20 y `message_is_error` es True.
+  - `test_opposite_cameras_do_not_warn`: cámaras a 180° y 330° → separación ≈ 150, líneas ≈ 30, sin aviso.
   - `test_single_camera_calibration_unchanged`: sin `frame_size2`, `K` y 4 clics (sin `camera`) → se guarda en `calibration`, como hoy.
 - [ ] **Paso 2:** `.venv/bin/pytest tests/test_controller.py -q` → FAIL.
 - [ ] **Paso 3:** implementar.

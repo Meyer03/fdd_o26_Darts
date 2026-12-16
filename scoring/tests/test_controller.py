@@ -507,14 +507,35 @@ def test_close_cameras_warn_on_calibration(env):
     ctrl, events, _ = env
     ctrl.frame_size, ctrl.frame_size2 = (1920, 1080), (1920, 1080)
     ctrl.handle_key(ord("k"))
-    for u, v in _squashed_pts(0):
+    from synth import camera_pts
+    for u, v in camera_pts(100):
         ctrl.handle_click(u, v, camera=1)
     ctrl.handle_key(ord("k"))
-    for u, v in _squashed_pts(10):
+    for u, v in camera_pts(80):
         ctrl.handle_click(u, v, camera=2)
     sep = [e for e in events("diag") if e["event"] == "camera_separation"][-1]
-    assert sep["separation_deg"] == pytest.approx(10, abs=2)
+    assert sep["separation_deg"] == pytest.approx(20, abs=5)
+    assert sep["camera1_direction_deg"] == pytest.approx(100, abs=5)
+    assert sep["camera2_direction_deg"] == pytest.approx(80, abs=5)
     assert ctrl.message_is_error and "mismo lado" in ctrl.message
+
+
+def test_opposite_cameras_do_not_warn(env):
+    # Sesión real 20261215-174606: cámaras a la izquierda y a la derecha; antes daba 6° y avisaba.
+    ctrl, events, _ = env
+    from synth import camera_pts
+    ctrl.frame_size, ctrl.frame_size2 = (1920, 1080), (1920, 1080)
+    ctrl.handle_key(ord("k"))
+    for u, v in camera_pts(180):
+        ctrl.handle_click(u, v, camera=1)
+    ctrl.handle_key(ord("k"))
+    for u, v in camera_pts(330):
+        ctrl.handle_click(u, v, camera=2)
+    sep = [e for e in events("diag") if e["event"] == "camera_separation"][-1]
+    assert sep["separation_deg"] == pytest.approx(150, abs=5)
+    assert sep["dart_lines_angle_deg"] == pytest.approx(30, abs=5)
+    assert not ctrl.message_is_error
+    assert ctrl.camera_separation_deg == pytest.approx(150, abs=5)
 
 
 def test_single_camera_calibration_unchanged(env, tmp_path):

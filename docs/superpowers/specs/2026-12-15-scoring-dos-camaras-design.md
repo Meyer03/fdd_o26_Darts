@@ -41,7 +41,9 @@ Una segunda cámara del otro lado da otra vista del mismo dardo. El programa dec
 
 - Las dos cámaras de lado, a un ángulo parecido al actual (~32°), una de cada lado y **más arriba que el centro**: vistas desde la diana, entre las 10 y las 2 o entre las 11 y la 1. No tiene que ser exacto; cambia según el lugar.
 - Por qué subidas: con las dos a la altura del centro (9 y 3), las dos vistas ven el dardo desde casi la misma dirección y no se pueden combinar bien.
-- La app mide la **separación entre cámaras** al calibrar: el ángulo, sobre la diana, entre las direcciones desde donde mira cada cámara. Es la dirección del diámetro más corto del óvalo de la diana. Si queda por debajo de `min_camera_separation_deg` (40°), avisa como hoy avisa de un ángulo mayor a 40°.
+- La app mide la **separación entre cámaras** al calibrar: el ángulo real, de 0° a 180°, entre los lados de la diana desde donde mira cada cámara. El lado de cada cámara sale de la perspectiva: la parte de la diana más cercana a la cámara se ve más grande (`camera_direction_deg`). A las 9 y a las 3 da ~180°; a las 10 y a las 2, ~120°. Si queda por debajo de `min_camera_separation_deg` (40°), las dos cámaras están del mismo lado y la app avisa.
+- Aparte se registra el **ángulo entre las líneas del dardo** (`dart_lines_angle_deg`, de 0° a 90°): la dirección del diámetro más corto del óvalo de cada cámara. No avisa; sirve para elegir el método: con cámaras enfrentadas las líneas son casi paralelas (cerca de 0°), el cruce (`cross`) es impreciso y promediar las puntas (`mean`) puede ser mejor, porque cada cámara corre la punta hacia el lado contrario.
+- *Corrección del 2026-12-15:* la primera versión medía la separación con el diámetro más corto, que no distingue izquierda de derecha; en la sesión `20261215-174606`, con cámaras enfrentadas (~153° reales), dio 6° y avisó por error.
 
 ## 6. Cómo decide con las dos imágenes
 

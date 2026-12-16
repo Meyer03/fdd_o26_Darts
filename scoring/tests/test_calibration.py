@@ -115,11 +115,13 @@ def test_view_azimuth_follows_squashed_direction():
     assert view_azimuth_deg(_squashed_H(45)) == pytest.approx(45, abs=2)
 
 
-def test_camera_separation():
-    from dartscore.calibration import camera_separation_deg
-    assert camera_separation_deg(_squashed_H(135), _squashed_H(45)) == pytest.approx(90, abs=2)
-    assert camera_separation_deg(_squashed_H(10), _squashed_H(170)) == pytest.approx(20, abs=2)
-    assert camera_separation_deg(_squashed_H(0), _squashed_H(0)) == pytest.approx(0, abs=2)
+def test_dart_lines_angle_from_squash_axes():
+    # Antes se llamaba test_camera_separation: el eje achatado no distingue izquierda de derecha,
+    # así que lo que mide es el ángulo entre las líneas del dardo, no la separación real.
+    from dartscore.calibration import dart_lines_angle_deg
+    assert dart_lines_angle_deg(_squashed_H(135), _squashed_H(45)) == pytest.approx(90, abs=2)
+    assert dart_lines_angle_deg(_squashed_H(10), _squashed_H(170)) == pytest.approx(20, abs=2)
+    assert dart_lines_angle_deg(_squashed_H(0), _squashed_H(0)) == pytest.approx(0, abs=2)
 
 
 def test_second_calibration_section_keeps_first(tmp_path):
@@ -131,3 +133,36 @@ def test_second_calibration_section_keeps_first(tmp_path):
     assert load_calibration(p) == [tuple(map(float, q)) for q in pts1]
     assert load_calibration(p, "calibration_2") == pts2
     assert tomllib.loads(p.read_text())["calibration_2"]["frame_width_px"] == 1280
+
+
+# --- Separación real: de qué lado está cada cámara ----------------------------------------------
+
+def _cam_H(azimuth, tilt=32.0):
+    from synth import camera_pts
+    return compute_homography(camera_pts(azimuth, tilt))
+
+
+def test_synthetic_camera_sees_board_upright():
+    from synth import camera_pts
+    (u20, v20), _, (u3, v3), _ = camera_pts(180)  # cámara del lado del 11, a la altura del centro
+    assert v20 < v3  # el 20 se ve arriba
+
+
+def test_camera_direction_tells_left_from_right():
+    from dartscore.calibration import camera_direction_deg
+    for az in (0, 30, 150, 180, 210, 330):
+        d = camera_direction_deg(_cam_H(az))
+        assert min(abs(d - az), 360 - abs(d - az)) < 5, (az, d)
+
+
+def test_camera_separation_is_real_angle_between_sides():
+    from dartscore.calibration import camera_separation_deg
+    assert camera_separation_deg(_cam_H(180), _cam_H(0)) == pytest.approx(180, abs=5)  # a las 9 y a las 3
+    assert camera_separation_deg(_cam_H(150), _cam_H(30)) == pytest.approx(120, abs=5)  # a las 10 y a las 2
+    assert camera_separation_deg(_cam_H(100), _cam_H(80)) == pytest.approx(20, abs=5)  # casi el mismo lado
+
+
+def test_dart_lines_angle_is_zero_for_opposite_cameras():
+    from dartscore.calibration import dart_lines_angle_deg
+    assert dart_lines_angle_deg(_cam_H(180), _cam_H(0)) == pytest.approx(0, abs=5)
+    assert dart_lines_angle_deg(_cam_H(150), _cam_H(30)) == pytest.approx(60, abs=5)

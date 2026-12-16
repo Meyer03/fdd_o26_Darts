@@ -89,8 +89,42 @@ def view_azimuth_deg(H: np.ndarray) -> float:
     return math.degrees(best_a) % 180.0
 
 
+def _area_scale(H: np.ndarray, x: float, y: float, e: float = 1.0) -> float:
+    """Píxeles² que ocupa 1 mm² de la diana alrededor de (x, y)."""
+    p = np.array(board_to_image(H, x, y))
+    a = np.array(board_to_image(H, x + e, y)) - p
+    b = np.array(board_to_image(H, x, y + e)) - p
+    return abs(float(a[0] * b[1] - a[1] * b[0]))
+
+
+def camera_direction_deg(H: np.ndarray) -> float:
+    """De qué lado de la diana está la cámara, en [0, 360) (día 3).
+
+    Por perspectiva, la parte de la diana más cercana a la cámara se ve más grande: la dirección en
+    que crece la escala de área apunta hacia la cámara. Grados en mm de la diana: 0 = lado del 6,
+    90 = lado del 20, antihorario. A diferencia de view_azimuth_deg, distingue izquierda de derecha.
+    """
+    r = R_DOUBLE_OUTER_MM / 2
+    gx = _area_scale(H, r, 0) - _area_scale(H, -r, 0)
+    gy = _area_scale(H, 0, r) - _area_scale(H, 0, -r)
+    return math.degrees(math.atan2(gy, gx)) % 360.0
+
+
 def camera_separation_deg(H1: np.ndarray, H2: np.ndarray) -> float:
-    """Ángulo en [0, 90] entre las direcciones desde donde miran dos cámaras (día 3)."""
+    """Ángulo real en [0, 180] entre los lados desde donde miran dos cámaras (día 3).
+
+    A las 9 y a las 3 da ~180; a las 10 y a las 2, ~120; del mismo lado, cerca de 0.
+    """
+    d = abs(camera_direction_deg(H1) - camera_direction_deg(H2)) % 360.0
+    return min(d, 360.0 - d)
+
+
+def dart_lines_angle_deg(H1: np.ndarray, H2: np.ndarray) -> float:
+    """Ángulo en [0, 90] entre las líneas del eje del dardo que ve cada cámara sobre la diana (día 3).
+
+    Cada cámara ve el dardo como una línea que sale de la punta en su propia dirección de vista;
+    con cámaras enfrentadas las dos líneas son casi paralelas (cerca de 0) y su cruce es impreciso.
+    """
     d = abs(view_azimuth_deg(H1) - view_azimuth_deg(H2)) % 180.0
     return min(d, 180.0 - d)
 
